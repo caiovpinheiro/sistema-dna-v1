@@ -6,7 +6,7 @@ import { Button, Card, Field, Input, Select, Textarea, cn } from "@/components/u
 import { api } from "@/lib/api";
 import { combinaBusca } from "@/components/busca-opcao";
 
-type Vaga = { id: string; cargo: string; empresa: string; tipo: "CLT" | "Estágio"; local: string };
+type Vaga = { id: string; cargo: string; empresa: string; tipo: "CLT" | "Estágio"; local: string; endereco?: string };
 
 type Negocio = {
   id: string;
@@ -145,7 +145,7 @@ export function DossiePage() {
   const vagasFiltradas = useMemo(() => {
     const termo = semAcento(filtroVaga.trim());
     if (!termo) return listaVagas;
-    return listaVagas.filter((vaga) => combinaBusca(`${vaga.cargo} ${vaga.empresa} ${vaga.local} ${vaga.tipo}`, termo) || vaga.id === vagaId);
+    return listaVagas.filter((vaga) => combinaBusca(`${vaga.cargo} ${vaga.empresa} ${vaga.local} ${vaga.endereco ?? ""} ${vaga.tipo}`, termo) || vaga.id === vagaId);
   }, [listaVagas, filtroVaga, vagaId]);
   const vagaEscolhida = listaVagas.find((vaga) => vaga.id === vagaId) ?? null;
 
@@ -289,7 +289,7 @@ export function DossiePage() {
             </Passo>
 
             <Passo numero={2} titulo="Vaga escolhida" texto="Vagas abertas no sistema. Vaga de estágio usa o modelo de dossiê de estágio; as demais, o de CLT.">
-              <Input autoComplete="off" placeholder="Filtrar por cargo, empresa ou bairro" value={filtroVaga} onChange={(event) => setFiltroVaga(event.target.value)} />
+              <Input autoComplete="off" placeholder="Filtrar por cargo, empresa, bairro, rua ou CEP" value={filtroVaga} onChange={(event) => setFiltroVaga(event.target.value)} />
               <Select value={vagaId} onChange={(event) => setVagaId(event.target.value)} disabled={vagas.isLoading}>
                 <option value="">{vagas.isLoading ? "Carregando vagas…" : `Selecione (${vagasFiltradas.length} ${vagasFiltradas.length === 1 ? "vaga" : "vagas"})`}</option>
                 {vagasFiltradas.map((vaga) => (
@@ -298,6 +298,11 @@ export function DossiePage() {
                   </option>
                 ))}
               </Select>
+              {vagaEscolhida ? (
+                <p className="text-xs text-slate-500">
+                  Local da empresa: {[vagaEscolhida.local, vagaEscolhida.endereco].filter(Boolean).join(" · ") || "endereço não cadastrado"}
+                </p>
+              ) : null}
               {vagas.isError ? <Alerta>{vagas.error.message}</Alerta> : null}
               {busca?.idVagaCrm && !busca.vagaEscolhidaId ? (
                 <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">A vaga escolhida no CRM ({busca.idVagaCrm}) não está entre as vagas abertas. Escolha a vaga na lista.</p>

@@ -4,14 +4,14 @@ import { AppError } from "../lib/errors.js";
 import type { CurriculoPreparado } from "../lib/curriculo/arquivo.js";
 import { PROMPT_DOSSIE_CLT, PROMPT_DOSSIE_ESTAGIO } from "../lib/dossie/prompts.js";
 import { crmRequest, CrmApiError } from "../origem/crm-dna.js";
-import { horarioDoEspelho, localDaEmpresa } from "./triagem.service.js";
+import { enderecoDaEmpresa, horarioDoEspelho, localDaEmpresa } from "./triagem.service.js";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export type CrmFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 export type TipoDossie = "CLT" | "Estágio";
 
-export type VagaDossie = { id: string; cargo: string; empresa: string; tipo: TipoDossie; local: string };
+export type VagaDossie = { id: string; cargo: string; empresa: string; tipo: TipoDossie; local: string; endereco: string };
 
 export type NegocioCrm = {
   id: string;
@@ -154,6 +154,10 @@ type LinhaVaga = {
   cargo_requisitos: string | null;
   nome_fantasia: string | null;
   local: string | null;
+  logradouro?: string | null;
+  numero?: string | null;
+  complemento?: string | null;
+  empresa_cep?: string | null;
   empresa_id: string | null;
 };
 
@@ -301,7 +305,7 @@ export class DossieService {
     const filtro = id ? "WHERE v.id::text = $1" : "";
     const completa = `
       SELECT v.id::text AS id, v.cargo, v.tipo_vaga, v.atividades, v.descricao, v.requisitos, v.horario,
-             c.descricao AS cargo_descricao, c.requisitos AS cargo_requisitos, e.nome_fantasia, e.local, v.empresa_id::text AS empresa_id
+             c.descricao AS cargo_descricao, c.requisitos AS cargo_requisitos, e.nome_fantasia, e.local, e.logradouro, e.numero, e.complemento, coalesce(e.cep, v.cep) AS empresa_cep, v.empresa_id::text AS empresa_id
       FROM public.vaga v
       LEFT JOIN public.empresa e ON e.id = v.empresa_id
       LEFT JOIN public.cargo c ON c.id = v.cargo_id
@@ -309,7 +313,7 @@ export class DossieService {
       ORDER BY v.cargo, e.nome_fantasia`;
     const basica = `
       SELECT v.id::text AS id, v.cargo, v.tipo_vaga, v.atividades, NULL::text AS descricao, NULL::text AS requisitos, v.horario,
-             NULL::text AS cargo_descricao, NULL::text AS cargo_requisitos, e.nome_fantasia, e.local, v.empresa_id::text AS empresa_id
+             NULL::text AS cargo_descricao, NULL::text AS cargo_requisitos, e.nome_fantasia, e.local, e.logradouro, e.numero, e.complemento, coalesce(e.cep, v.cep) AS empresa_cep, v.empresa_id::text AS empresa_id
       FROM public.vaga v
       LEFT JOIN public.empresa e ON e.id = v.empresa_id
       ${filtro}
@@ -332,6 +336,7 @@ export class DossieService {
       empresa: texto(linha.nome_fantasia) ?? "",
       tipo: tipoDaVaga(linha.tipo_vaga),
       local: localDaEmpresa(linha.local),
+      endereco: enderecoDaEmpresa({ logradouro: linha.logradouro, numero: linha.numero, complemento: linha.complemento, cep: linha.empresa_cep }),
     }));
   }
 
@@ -495,7 +500,8 @@ export class DossieService {
       tipo,
       modelo: this.modelo,
       curriculo: origemCurriculo,
-      vaga: { id: linhaVaga.id, cargo: texto(linhaVaga.cargo) ?? "Vaga", empresa: texto(linhaVaga.nome_fantasia) ?? "", tipo, local: localDaEmpresa(linhaVaga.local) },
+      vaga: { id: linhaVaga.id, cargo: texto(linhaVaga.cargo) ?? "Vaga", empresa: texto(linhaVaga.nome_fantasia) ?? "", tipo, local: localDaEmpresa(linhaVaga.local),
+        endereco: enderecoDaEmpresa({ logradouro: linhaVaga.logradouro, numero: linhaVaga.numero, complemento: linhaVaga.complemento, cep: linhaVaga.empresa_cep }) },
     };
   }
 

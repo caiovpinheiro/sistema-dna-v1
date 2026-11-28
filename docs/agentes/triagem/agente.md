@@ -1,6 +1,6 @@
 # Agente — Triagem
 
-> Última revisão: 2026-11-26 (Fase 3 do MCP: TriagemService.buscarSemSincronizar para o MCP)
+> Última revisão: 2026-11-28 (endereço e CEP da empresa no cartão da busca e no Gerador de dossiês)
 
 ## Para que serve
 
@@ -52,7 +52,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 | GET | `/api/v1/triagem/ia/status` | Diz se a Luna está configurada (o modelo só é conferido na OpenAI com `?verificar=1`) e o estado do JEV (pronto, motivo, escala, lote). | routes/index.ts:789 |
 | POST | `/api/v1/triagem/curriculo` | Envia o currículo (arquivo base64 **ou** texto) para a Luna e recebe o perfil e o CEP. Limite de 8 MB no corpo, 20 req/min. | routes/index.ts:799 → `prepararCurriculo` + `CurriculoService.analisar` |
 | POST | `/api/v1/triagem/compatibilidade` | Score do JEV para até 30 vagas (`vagaIds`), 30 req/min. | routes/index.ts:814 → `TriagemMatchingService.avaliar` |
-| GET | `/api/v1/triagem/dossie/vagas` | Lista as vagas abertas para o select. | routes/index.ts:836 → `DossieService.listarVagas` |
+| GET | `/api/v1/triagem/dossie/vagas` | Lista as vagas abertas para o select (`local` bairro/cidade e `endereco` rua, número, complemento e CEP da empresa). | routes/index.ts:836 → `DossieService.listarVagas` |
 | GET | `/api/v1/triagem/dossie/status` | Diz se a IA está configurada e qual é o modelo. | routes/index.ts:837 |
 | GET | `/api/v1/triagem/dossie/candidato?telefone=&dealId=` | Negócios do CRM pelo telefone (ou pelo id) mais os dados do candidato. Exige telefone ou dealId. | routes/index.ts:838 → `DossieService.buscarCandidato` |
 | POST | `/api/v1/triagem/dossie` | Gera o dossiê (vagaId, dealId, telefone, manual, arquivo **ou** texto). | routes/index.ts:848 → `DossieService.gerar` |
@@ -82,7 +82,8 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 
 ## Regras e comportamentos importantes
 
-- **Filtro de vagas do Dossiê**: usa `combinaBusca` (cada palavra em cargo, empresa, local ou tipo, em qualquer ordem e sem acento), com o histórico do navegador desligado.
+- **Endereço da empresa na busca**: cada cartão mostra, embaixo do bairro/cidade (`location`), a rua, o número, o complemento e o CEP da empresa (`address`, montado por `enderecoDaEmpresa` em `triagem.service.ts` a partir de `public.empresa`; sem CEP na empresa, usa o da vaga). Sem endereço, o cartão diz "Endereço da empresa não cadastrado". O texto copiado para a pessoa não mudou (continua só com bairro/cidade). No Gerador de dossiês, `listarVagas` devolve `endereco` do mesmo jeito: o filtro procura também nele e, com a vaga escolhida, aparece "Local da empresa" abaixo da lista.
+- **Filtro de vagas do Dossiê**: usa `combinaBusca` (cada palavra em cargo, empresa, local, endereço ou tipo, em qualquer ordem e sem acento), com o histórico do navegador desligado.
 - **Filtros da busca** (triagem.service.ts:136-165):
   - distância em linha reta menor ou igual a `raioKm` (1 a 100, padrão 10; a tela oferece 5/10/15/20/30/50);
   - sexo: só exclui quando a vaga tem sexo definido diferente de `I` e diferente do pedido;
@@ -133,7 +134,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 
 - `horarioDoEspelho`, `localDaEmpresa` e `semHomeOffice` são exportados de `triagem.service.ts` e usados por `triagem-matching.service.ts` e `dossie.service.ts`. Mudar o formato de `public.vaga.horario` (gravado pelos syncs e pelo cadastro de vaga) afeta as três telas.
 - A busca depende de `public.empresa` e `public.vaga` terem o endereço da ficha. Quem grava endereço de empresa em outro lugar deve chamar `sincronizarEnderecoEmpresas` (ou deixar o próximo ciclo/busca corrigir).
-- O contrato de `POST /triagem/vagas` (`{ originLabel, jobs: [{ id, title, company, location, contractType, salaryLabel, hasBenefits, homeOffice, schedule, schedules, distanceKm, prioridade }] }`) é coberto por `triagem-rotas.test.ts`. Não renomeie campos.
+- O contrato de `POST /triagem/vagas` (`{ originLabel, jobs: [{ id, title, company, location, address, contractType, salaryLabel, hasBenefits, homeOffice, schedule, schedules, distanceKm, prioridade }] }`) é coberto por `triagem-rotas.test.ts`. Não renomeie campos.
 - `textoParaCandidato` define a mensagem que vai ao candidato (emojis, numeração, fechamento). Ela é testada em `frontend/test/triagem-matching.test.ts`.
 - As regras de perfil suficiente existem em dois lugares: `perfilPreenchido` no front e `perfilSuficiente` no back. Mudou um, mude o outro.
 - Foto nova de cargo: salve em `frontend/public/cargos/<chave-com-hifens>.jpg` e acrescente a chave em `FOTOS` (`lib/foto-cargo.ts`). Nomes diferentes para a mesma função (ex.: Estagiário Marketing → Assistente de Marketing) ficam em `MESMA_FOTO`.

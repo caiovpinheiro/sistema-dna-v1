@@ -299,3 +299,11 @@ test("CEP da pessoa: Google primeiro, AwesomeAPI só de reserva, resultado guard
   assert.equal(await geocodeCepServidor("99999999", "chave", { google: nada, awesome: nada }), null);
   limparCacheCep();
 });
+
+test("enderecoDaEmpresa: rua, número, complemento e CEP formatado; vazio sem nada", async () => {
+  const { enderecoDaEmpresa } = await import("../src/services/triagem.service.js");
+  assert.equal(enderecoDaEmpresa({ logradouro: "Av. Rui Barbosa", numero: "1200", complemento: "sala 2", cep: "06322000" }), "Av. Rui Barbosa, 1200, sala 2 · CEP 06322-000");
+  assert.equal(enderecoDaEmpresa({ logradouro: " Rua  das Flores ", numero: "", complemento: null, cep: "06322-000" }), "Rua das Flores · CEP 06322-000");
+  assert.equal(enderecoDaEmpresa({ cep: "123" }), "");
+  assert.equal(enderecoDaEmpresa({}), "");
+});

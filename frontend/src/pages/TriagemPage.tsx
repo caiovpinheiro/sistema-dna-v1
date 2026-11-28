@@ -134,7 +134,13 @@ function CartaoVaga({ vaga, marcada, onAlternar, turno, children }: { vaga: Vaga
           <Badge value={estagio ? "estagio" : "clt"}>{vaga.contractType}</Badge>
         </div>
         <ul className="grid gap-1 text-sm text-slate-600">
-          <li className="flex gap-2"><MapPin size={15} className="mt-0.5 shrink-0 text-slate-400" /><span>{vaga.location || "Local não informado"}</span></li>
+          <li className="flex gap-2">
+            <MapPin size={15} className="mt-0.5 shrink-0 text-slate-400" />
+            <span>
+              {vaga.location || "Local não informado"}
+              <span className="block text-xs text-slate-500">{vaga.address || "Endereço da empresa não cadastrado"}</span>
+            </span>
+          </li>
           {vaga.schedules.map((horario) => (
             <li key={horario} className="flex gap-2"><Clock size={15} className="mt-0.5 shrink-0 text-slate-400" /><span className="whitespace-pre-line">{horario}</span></li>
           ))}

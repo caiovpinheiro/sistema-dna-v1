@@ -7,6 +7,8 @@ export type Vaga = {
   title: string;
   company: string;
   location: string;
+  /** Rua, número, complemento e CEP da empresa (vazio sem endereço cadastrado). */
+  address?: string;
   contractType: string;
   salaryLabel: string;
   hasBenefits: boolean;
