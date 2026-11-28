@@ -12,6 +12,9 @@ import { CertStore } from "./tls.js";
 export const VERSAO = "0.1.0";
 const SLUG = /^[a-z0-9][a-z0-9-]{0,58}[a-z0-9]$/;
 
+/** Diagnóstico por requisição (sem conteúdo): método JSON-RPC, se veio token e o nome da ferramenta. */
+const diagnostico = new WeakMap<object, { metodo?: string; comToken?: boolean; ferramenta?: string }>();
+
 export type Gateway = { app: FastifyInstance; verificador: Verificador; monolito: MonolitoClient; certs: CertStore | null };
 
 type Falha = { status: number; codigo: string; mensagem: string; headers?: Record<string, string> };
@@ -76,7 +79,7 @@ export async function buildGateway(cfg: GatewayConfig, opcoes: { relogio?: () =>
   app.addHook("onResponse", async (request, reply) => {
     const caminho = request.url.split("?")[0];
     if (caminho === "/health" || caminho === "/ready") return;
-    request.log.info({ requestId: request.id, status: reply.statusCode, duracaoMs: Math.round(reply.elapsedTime) }, "requisição");
+    request.log.info({ requestId: request.id, status: reply.statusCode, duracaoMs: Math.round(reply.elapsedTime), ...(diagnostico.get(request) ?? {}) }, "requisição");
   });
 
   app.setErrorHandler((error: unknown, request, reply) => {
@@ -133,6 +136,7 @@ export async function buildGateway(cfg: GatewayConfig, opcoes: { relogio?: () =>
       return rpc(400, -32600, "Requisição JSON-RPC inválida (lotes não são aceitos).");
     }
     const token = bearerDe(request.headers.authorization);
+    diagnostico.set(request, { metodo: String(mensagem.method).slice(0, 60), comToken: Boolean(token), ...(typeof mensagem.params?.name === "string" ? { ferramenta: mensagem.params.name.slice(0, 80) } : {}) });
     // Descoberta inicial sem login (ChatGPT): só initialize/ping/notificações/tools/list, e apenas metadados das ferramentas
     // LIGADAS na integração. Qualquer outra coisa (inclusive tools/call) exige OAuth.
     const metodoAnonimo = String(mensagem.method);
