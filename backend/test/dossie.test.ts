@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Pool } from "pg";
 import { AppError } from "../src/lib/errors.js";
 import { PROMPT_DOSSIE_CLT, PROMPT_DOSSIE_ESTAGIO } from "../src/lib/dossie/prompts.js";
-import { DossieService, bairroCidadeDoCep, camposDoPainel, cepDaPessoa, completarComCrm, interpretarDossie, juntarLinhas, montarDadosDoCandidato, variacoesDoTelefone, type CandidatoDados, type CrmFn } from "../src/services/dossie.service.js";
+import { DossieService, bairroCidadeDoCep, partesDoLocal, camposDoPainel, cepDaPessoa, completarComCrm, interpretarDossie, juntarLinhas, montarDadosDoCandidato, variacoesDoTelefone, type CandidatoDados, type CrmFn } from "../src/services/dossie.service.js";
 
 const config = { OPENAI_API_KEY: "sk-teste", OPENAI_API_URL: "https://openai.test/v1", LUNA_MODEL: "luna-teste", LUNA_TIMEOUT_MS: 10_000 };
 
@@ -242,4 +242,44 @@ test("dossiê usa o bairro/cidade do CEP da pessoa (sem mandar o CEP) e o digita
   assert.doesNotMatch(texto, /01310000/);
   await servico.gerar({ vagaId: "101", dealId: "deal-1", manual: { bairroCidade: "Mooca, São Paulo" } });
   assert.match(ia.pedidos[1].body.input[0].content.at(-1).text as string, /"bairro_cidade":"Mooca, São Paulo"/);
+});
+
+test("local da empresa em partes: bairro, cidade e UF; o que faltar vira null", () => {
+  assert.deepEqual(partesDoLocal("Jundiapeba - Mogi das Cruzes / SP"), { bairro: "Jundiapeba", cidade: "Mogi das Cruzes", uf: "SP" });
+  assert.deepEqual(partesDoLocal("São Paulo / sp"), { bairro: null, cidade: "São Paulo", uf: "SP" });
+  assert.deepEqual(partesDoLocal(null), { bairro: null, cidade: null, uf: null });
+});
+
+test("lista de vagas traz os detalhes reais para o seletor e não inventa o que falta", async () => {
+  const extras = [{ id: "101", turno: "Manhã", salario: "1200.00", beneficios: "Vale-transporte", razao_social: "Loja X Ltda", codigo: "45821", posicoes: 3, ocupadas: 1, escolaridade_nome: "Ensino médio" }];
+  const db = {
+    async query(sql: string) {
+      if (sql.includes("dna_work.flex")) return { rows: extras };
+      if (sql.includes("FROM public.vaga v")) return { rows: [{ ...vagaClt, horario: "texto=Segunda a sexta, 09h às 15h" }, { ...vagaEstagio, local: null }] };
+      throw new Error(`consulta inesperada: ${sql}`);
+    },
+  } as unknown as Pool;
+  const [clt, estagio] = await new DossieService(db, config, semCrm).listarVagas();
+  assert.deepEqual(clt.detalhes, {
+    codigo: "45821", razaoSocial: "Loja X Ltda", bairro: "Centro", cidade: "São Paulo", uf: "SP", turno: "Manhã",
+    horario: "Segunda a sexta, 09h às 15h", salario: 1200, beneficios: "Vale-transporte", escolaridade: "Ensino médio", posicoes: 3, disponiveis: 2,
+  });
+  assert.deepEqual(estagio.detalhes, {
+    codigo: null, razaoSocial: null, bairro: null, cidade: null, uf: null, turno: null,
+    horario: null, salario: null, beneficios: null, escolaridade: null, posicoes: null, disponiveis: null,
+  });
+});
+
+test("lista de vagas: banco sem as colunas do cadastro usa menos detalhes, sem derrubar", async () => {
+  const db = {
+    async query(sql: string) {
+      if (sql.includes("dna_work.flex")) throw Object.assign(new Error("sem coluna"), { code: "42703" });
+      if (sql.includes("e.razao_social") && !sql.includes("atividades")) return { rows: [{ id: "101", turno: null, salario: null, beneficios: null, razao_social: "Loja X Ltda" }] };
+      if (sql.includes("FROM public.vaga v")) return { rows: [vagaClt] };
+      throw new Error(`consulta inesperada: ${sql}`);
+    },
+  } as unknown as Pool;
+  const [vaga] = await new DossieService(db, config, semCrm).listarVagas();
+  assert.equal(vaga.detalhes?.razaoSocial, "Loja X Ltda");
+  assert.equal(vaga.detalhes?.codigo, null);
 });

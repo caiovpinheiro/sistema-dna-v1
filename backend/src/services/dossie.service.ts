@@ -11,7 +11,52 @@ export type CrmFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 export type TipoDossie = "CLT" | "Estágio";
 
-export type VagaDossie = { id: string; cargo: string; empresa: string; tipo: TipoDossie; local: string; endereco: string };
+export type VagaDossie = {
+  id: string;
+  cargo: string;
+  empresa: string;
+  tipo: TipoDossie;
+  local: string;
+  endereco: string;
+  /** Detalhes para o seletor de vagas (só os que existem no cadastro; null quando não há). */
+  detalhes?: DetalhesVaga;
+};
+
+export type DetalhesVaga = {
+  /** Código curto da vaga no cadastro (dna_work.vaga.codigo). */
+  codigo: string | null;
+  razaoSocial: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+  turno: string | null;
+  horario: string | null;
+  salario: number | null;
+  beneficios: string | null;
+  escolaridade: string | null;
+  posicoes: number | null;
+  disponiveis: number | null;
+};
+
+/** "Bairro - Cidade / UF" (public.empresa.local) em partes; o que faltar vira null. */
+export function partesDoLocal(local: string | null | undefined) {
+  const limpo = String(local ?? "").replace(/\s+/g, " ").trim();
+  const [bairro = "", resto = ""] = limpo.includes(" - ") ? [limpo.slice(0, limpo.indexOf(" - ")), limpo.slice(limpo.indexOf(" - ") + 3)] : ["", limpo];
+  const [cidade = "", uf = ""] = resto.split("/").map((parte) => parte.trim());
+  return { bairro: bairro.trim() || null, cidade: cidade || null, uf: uf.toUpperCase() || null };
+}
+
+type ExtraVaga = {
+  id: string;
+  turno: string | null;
+  salario: string | number | null;
+  beneficios: string | null;
+  razao_social: string | null;
+  codigo?: string | null;
+  posicoes?: number | null;
+  ocupadas?: number | null;
+  escolaridade_nome?: string | null;
+};
 
 export type NegocioCrm = {
   id: string;
@@ -312,7 +357,7 @@ function erroDoCrm(error: unknown): AppError {
 export class DossieService {
   constructor(
     private readonly db: Pool,
-    private readonly config: Pick<AppConfig, "OPENAI_API_KEY" | "OPENAI_API_URL" | "LUNA_MODEL" | "LUNA_TIMEOUT_MS">,
+    private readonly config: Pick<AppConfig, "OPENAI_API_KEY" | "OPENAI_API_URL" | "LUNA_MODEL" | "LUNA_TIMEOUT_MS"> & Partial<Pick<AppConfig, "CONTRATACAO_STATUS_ATIVO">>,
     private readonly crm: CrmFn = crmRequest,
     private readonly fetcher: FetchLike = fetch,
     private readonly agora: () => Date = () => new Date(),
@@ -353,16 +398,64 @@ export class DossieService {
     }
   }
 
+  /**
+   * Detalhes das vagas para o seletor: turno, salário, benefícios, razão social e, do cadastro, código, posições
+   * (menos as contratações ativas) e o nome da escolaridade. Banco sem alguma coluna/tabela cai para menos campos;
+   * nunca derruba a lista.
+   */
+  private async extrasDasVagas(): Promise<Map<string, ExtraVaga>> {
+    const completa = `
+      SELECT v.id::text AS id, v.turno, v.salario, v.beneficios, e.razao_social,
+             dv.codigo, dv.quantidade_posicoes AS posicoes, f.valor AS escolaridade_nome,
+             (SELECT count(*)::int FROM dna_work.conratacaovaga c WHERE c.id_vaga = dv.id_vaga AND c.status = $1) AS ocupadas
+      FROM public.vaga v
+      LEFT JOIN public.empresa e ON e.id = v.empresa_id
+      LEFT JOIN dna_work.vaga dv ON dv.id_vaga = v.id::text
+      LEFT JOIN dna_work.flex f ON f.id_flex::text = v.escolaridade AND f.tipo::text = '2'`;
+    const basica = `
+      SELECT v.id::text AS id, v.turno, v.salario, v.beneficios, e.razao_social
+      FROM public.vaga v
+      LEFT JOIN public.empresa e ON e.id = v.empresa_id`;
+    for (const [sql, params] of [[completa, [this.config.CONTRATACAO_STATUS_ATIVO ?? 1]], [basica, []]] as const) {
+      try {
+        const { rows } = await this.db.query<ExtraVaga>(sql, [...params]);
+        return new Map(rows.map((linha) => [linha.id, linha]));
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code !== "42703" && code !== "42P01" && code !== "42883") throw error;
+      }
+    }
+    return new Map();
+  }
+
   /** Vagas abertas do sistema (public.vaga só guarda as abertas; o sync tira as fechadas). */
   async listarVagas(): Promise<VagaDossie[]> {
-    return (await this.linhasDeVaga()).map((linha) => ({
-      id: linha.id,
-      cargo: texto(linha.cargo) ?? "Vaga",
-      empresa: texto(linha.nome_fantasia) ?? "",
-      tipo: tipoDaVaga(linha.tipo_vaga),
-      local: localDaEmpresa(linha.local),
-      endereco: enderecoDaEmpresa({ logradouro: linha.logradouro, numero: linha.numero, complemento: linha.complemento, cep: linha.empresa_cep }),
-    }));
+    const [linhas, extras] = await Promise.all([this.linhasDeVaga(), this.extrasDasVagas()]);
+    return linhas.map((linha) => {
+      const extra = extras.get(linha.id);
+      const salario = Number(extra?.salario);
+      const posicoes = extra?.posicoes != null && Number(extra.posicoes) > 0 ? Number(extra.posicoes) : null;
+      return {
+        id: linha.id,
+        cargo: texto(linha.cargo) ?? "Vaga",
+        empresa: texto(linha.nome_fantasia) ?? "",
+        tipo: tipoDaVaga(linha.tipo_vaga),
+        local: localDaEmpresa(linha.local),
+        endereco: enderecoDaEmpresa({ logradouro: linha.logradouro, numero: linha.numero, complemento: linha.complemento, cep: linha.empresa_cep }),
+        detalhes: {
+          codigo: texto(extra?.codigo),
+          razaoSocial: texto(extra?.razao_social),
+          ...partesDoLocal(linha.local),
+          turno: texto(extra?.turno),
+          horario: texto(horarioDoEspelho(linha.horario)),
+          salario: Number.isFinite(salario) && salario > 0 ? salario : null,
+          beneficios: texto(extra?.beneficios),
+          escolaridade: texto(extra?.escolaridade_nome),
+          posicoes,
+          disponiveis: posicoes != null && extra?.ocupadas != null ? Math.max(0, posicoes - Number(extra.ocupadas)) : null,
+        },
+      };
+    });
   }
 
   /** Linhas de candidatos_dados do negócio e do telefone, juntas. Banco sem a tabela responde null, sem derrubar a tela. */
