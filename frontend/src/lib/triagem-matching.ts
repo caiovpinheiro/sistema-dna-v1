@@ -218,6 +218,15 @@ function nomeDoTipo(tipo: string) {
   return tipo.toLowerCase().startsWith("est") ? "estágio" : "CLT";
 }
 
+/** "Rua, número - bairro, cidade · CEP" (o que houver): `address` vem como "rua, número · CEP 00000-000". */
+export function enderecoParaTexto(vaga: Pick<Vaga, "location" | "address">) {
+  const partes = (vaga.address ?? "").split(" · ").map((parte) => parte.trim()).filter(Boolean);
+  const cep = partes.find((parte) => parte.startsWith("CEP ")) ?? "";
+  const rua = partes.filter((parte) => parte !== cep).join(", ");
+  const onde = [rua, vaga.location.trim()].filter(Boolean).join(" - ");
+  return [onde, cep].filter(Boolean).join(" · ");
+}
+
 export function textoParaCandidato(vagas: Vaga[]) {
   if (!vagas.length) return "";
   const tipos = [...new Set(vagas.map((vaga) => nomeDoTipo(vaga.contractType)))];
@@ -227,7 +236,8 @@ export function textoParaCandidato(vagas: Vaga[]) {
     : `✨ Encontrei estas vagas${deTipo} próximas de você:`;
   const linhas = vagas.map((vaga, indice) => {
     const partes = [`${indice + 1}. ${vaga.title}`];
-    if (vaga.location) partes.push(`📍 ${vaga.location}`);
+    const endereco = enderecoParaTexto(vaga);
+    if (endereco) partes.push(`📍 ${endereco}`);
     for (const horario of vaga.schedules) partes.push(`🕒 ${horario}`);
     if (vaga.homeOffice) partes.push("🏠 Home office");
     partes.push(`💰 ${vaga.salaryLabel}${vaga.hasBenefits ? " + benefícios" : ""}`);

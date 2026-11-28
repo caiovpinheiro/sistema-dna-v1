@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  enderecoParaTexto,
   idsParaRepetir,
   mesclarAvaliacoes,
   ordemDeExibicao,
@@ -128,4 +129,11 @@ test("mensagem ao candidato é a mesma de antes", () => {
     textoParaCandidato([vaga("a", 1), vaga("b", 2, { contractType: "Estágio", homeOffice: true })]),
     "✨ Encontrei estas vagas próximas de você:\n\n1. Vaga a\n📍 Centro, São Paulo SP\n💰 R$ 2.000,00\n\n2. Vaga b\n📍 Centro, São Paulo SP\n🏠 Home office\n💰 R$ 2.000,00\n\nPossui interesse? Se sim, nos informe o número da vaga.",
   );
+});
+
+test("texto para a pessoa: endereço completo da empresa com CEP", () => {
+  const comEndereco = { ...vaga("a", 1), address: "Av. Rui Barbosa, 1200 · CEP 06322-000", location: "Vila Silva Ribeiro, Carapicuíba SP" };
+  assert.match(textoParaCandidato([comEndereco]), /📍 Av\. Rui Barbosa, 1200 - Vila Silva Ribeiro, Carapicuíba SP · CEP 06322-000\n/);
+  assert.equal(enderecoParaTexto({ location: "Centro, São Paulo SP", address: "" }), "Centro, São Paulo SP");
+  assert.equal(enderecoParaTexto({ location: "", address: "CEP 06322-000" }), "CEP 06322-000");
 });

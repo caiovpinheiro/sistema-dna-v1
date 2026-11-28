@@ -32,7 +32,8 @@ export type CandidatoDados = {
   telefone: number | null;
   resumo_cv: string | null;
   nome: string | null;
-  cep: number | null;
+  /** 8 dígitos, já com o zero da frente (no banco o CEP é numérico e 01310-100 vira 1310100). */
+  cep: string | null;
   sexo: string | null;
   escolaridade: string | null;
   turno: string | null;
@@ -72,7 +73,8 @@ export type Dossie = {
  * atual na frente; depois as linhas são juntadas campo a campo (vale o primeiro valor preenchido).
  */
 const SQL_CANDIDATO = `SELECT id::int AS id, created_at, "dealId", telefone::float8 AS telefone, resumo_cv, nome,
-  cep::float8 AS cep, sexo, escolaridade, turno, idade, tipo_de_vaga,
+  -- O CEP é guardado como número: 01310-100 vira 1310100. Volta para 8 dígitos com o zero da frente.
+  lpad(nullif(regexp_replace(split_part(cep::text, '.', 1), '\\D', '', 'g'), ''), 8, '0') AS cep, sexo, escolaridade, turno, idade, tipo_de_vaga,
   "teste comportamental", info_conducoes, descricao_vaga, id_vaga_escolhida,
   id_empresa, resumo_entrevista
 FROM public.candidatos_dados
@@ -93,7 +95,30 @@ const CAMPOS_CRM: Array<[string, keyof CandidatoDados]> = [
   ["teste_de_perfil_disc", "teste comportamental"],
   ["resumo_da_entrevista", "resumo_entrevista"],
   ["id_vaga_escolhida", "id_vaga_escolhida"],
+  ["cep", "cep"],
 ];
+
+/** CEP com 8 dígitos (repõe o zero da frente que o número perde), ou null. */
+export function cepDaPessoa(valor: unknown): string | null {
+  const numeros = String(valor ?? "").split(".")[0].replace(/\D/g, "");
+  if (numeros.length < 7 || numeros.length > 8) return null;
+  const cep = numeros.padStart(8, "0");
+  return /^0+$/.test(cep) ? null : cep;
+}
+
+/** "Bairro, Cidade/UF" do CEP pelo ViaCEP (null se não achar). É o "reside em" do dossiê. */
+export async function bairroCidadeDoCep(cep: string, fetcher: FetchLike = fetch): Promise<string | null> {
+  try {
+    const resposta = await fetcher(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(4000), headers: { Accept: "application/json" } });
+    if (!resposta.ok) return null;
+    const corpo = await resposta.json() as { erro?: unknown; bairro?: string; localidade?: string; uf?: string };
+    if (!corpo || corpo.erro) return null;
+    const cidade = [texto(corpo.localidade), texto(corpo.uf)].filter(Boolean).join("/");
+    return [texto(corpo.bairro), cidade].filter(Boolean).join(", ") || null;
+  } catch {
+    return null;
+  }
+}
 
 function vazio(valor: unknown) {
   return valor == null || (typeof valor === "string" && !valor.trim());
@@ -416,7 +441,10 @@ export class DossieService {
     const candidato = negocio ? await this.candidatoCompleto(negocio.id, negocio.telefone ?? input.telefone) : null;
     // Vaga do campo id_vaga_escolhida do negócio: a tela já deixa selecionada.
     const vagaEscolhidaId = candidato ? await this.vagaDoId(candidato.id_vaga_escolhida) : null;
-    return { negocios, negocio, candidato, vagaEscolhidaId, idVagaCrm: texto(candidato?.id_vaga_escolhida) };
+    // Onde a pessoa mora, pelo CEP do cadastro (ou do CRM): a tela mostra e o dossiê usa no "reside em".
+    const cep = cepDaPessoa(candidato?.cep);
+    const bairroCidade = cep ? await bairroCidadeDoCep(cep, this.fetcher) : null;
+    return { negocios, negocio, candidato, vagaEscolhidaId, idVagaCrm: texto(candidato?.id_vaga_escolhida), pessoa: { cep, bairroCidade } };
   }
 
   private exigirChave() {
@@ -483,6 +511,12 @@ export class DossieService {
     // Texto colado/DOCX entra como resumo_cv; PDF e imagem vão anexados e substituem o resumo_cv do banco.
     const resumoCv = enviado?.tipo === "texto" ? enviado.texto : enviado ? null : undefined;
     const dados = montarDadosDoCandidato({ linha, vaga: linhaVaga, manual: input.manual, resumoCv });
+    // Sem bairro/cidade digitado, usa o do CEP da pessoa (o CEP em si não vai para a IA).
+    if (!texto(dados.bairro_cidade)) {
+      const cep = cepDaPessoa(linha?.cep);
+      const bairroCidade = cep ? await bairroCidadeDoCep(cep, this.fetcher) : null;
+      if (bairroCidade) dados.bairro_cidade = bairroCidade;
+    }
     if (!texto(dados.nome)) throw new AppError(422, "SEM_NOME", "Informe o nome do candidato ou busque o negócio no CRM.");
     const origemCurriculo: Dossie["curriculo"] = enviado ? "enviado" : texto(dados.resumo_cv) ? "banco" : "nenhum";
     if (origemCurriculo === "nenhum") throw new AppError(422, "SEM_CURRICULO", "Envie o currículo do candidato para gerar o dossiê.");

@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Pool } from "pg";
 import { AppError } from "../src/lib/errors.js";
 import { PROMPT_DOSSIE_CLT, PROMPT_DOSSIE_ESTAGIO } from "../src/lib/dossie/prompts.js";
-import { DossieService, camposDoPainel, completarComCrm, interpretarDossie, juntarLinhas, montarDadosDoCandidato, variacoesDoTelefone, type CandidatoDados, type CrmFn } from "../src/services/dossie.service.js";
+import { DossieService, bairroCidadeDoCep, camposDoPainel, cepDaPessoa, completarComCrm, interpretarDossie, juntarLinhas, montarDadosDoCandidato, variacoesDoTelefone, type CandidatoDados, type CrmFn } from "../src/services/dossie.service.js";
 
 const config = { OPENAI_API_KEY: "sk-teste", OPENAI_API_URL: "https://openai.test/v1", LUNA_MODEL: "luna-teste", LUNA_TIMEOUT_MS: 10_000 };
 
@@ -15,7 +15,7 @@ const vagaEstagio = { ...vagaClt, id: "202", cargo: "Estagiário administrativo"
 
 const linha: CandidatoDados = {
   id: 1, created_at: "2026-11-11", dealId: "deal-1", telefone: 5511999990000, resumo_cv: "Atendente por 2 anos na Loja Y.", nome: "Maria Souza",
-  cep: 1310000, sexo: "F", escolaridade: "Ensino médio completo", turno: null, idade: 22, tipo_de_vaga: "CLT",
+  cep: "01310000", sexo: "F", escolaridade: "Ensino médio completo", turno: null, idade: 22, tipo_de_vaga: "CLT",
   "teste comportamental": "Perfil analítico", info_conducoes: "40 min, 1 condução", descricao_vaga: "Vaga antiga", id_vaga_escolhida: "999",
   id_empresa: "1", resumo_entrevista: "",
 };
@@ -44,6 +44,10 @@ function banco(opcoes: { vagas?: Array<typeof vagaClt & { vaga_id?: string }>; c
 function openai(texto: string) {
   const pedidos: Array<{ url: string; body: any }> = [];
   const fetcher = async (url: string, init?: RequestInit) => {
+    // O bairro/cidade da pessoa vem do ViaCEP pelo CEP do cadastro.
+    if (url.startsWith("https://viacep.com.br/")) {
+      return new Response(JSON.stringify(url.includes("/01310000/") ? { bairro: "Bela Vista", localidade: "São Paulo", uf: "SP" } : { erro: true }), { status: 200 });
+    }
     pedidos.push({ url, body: JSON.parse(String(init?.body)) });
     return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: texto }] }] }), { status: 200 });
   };
@@ -135,10 +139,11 @@ test("busca pelo telefone: só dígitos no CRM, negócio aberto e mais recente p
       ],
     };
   }) as CrmFn;
-  const servico = new DossieService(db, config, crm);
+  const servico = new DossieService(db, config, crm, openai("").fetcher);
   const resultado = await servico.buscarCandidato({ telefone: "(11) 99999-0000" });
   assert.equal(chamadas[0], "/api/deals?search=11999990000&perPage=10");
   assert.deepEqual(resultado.negocios.map((negocio) => negocio.id), ["deal-1", "antigo"]);
+  assert.deepEqual(resultado.pessoa, { cep: "01310000", bairroCidade: "Bela Vista, São Paulo/SP" });
   assert.equal(resultado.negocio?.etapa, "Entrevista");
   assert.equal(resultado.candidato?.nome, "Maria Souza");
 
@@ -151,7 +156,7 @@ test("busca pelo telefone: só dígitos no CRM, negócio aberto e mais recente p
 test("banco sem candidatos_dados não derruba a busca", async () => {
   const { db } = banco({ semTabela: true });
   const crm = (async () => ({ items: [{ id: "deal-1", title: "N", status: "OPEN" }] })) as CrmFn;
-  const resultado = await new DossieService(db, config, crm).buscarCandidato({ telefone: "11999990000" });
+  const resultado = await new DossieService(db, config, crm, openai("").fetcher).buscarCandidato({ telefone: "11999990000" });
   assert.equal(resultado.negocio?.id, "deal-1");
   assert.equal(resultado.candidato, null);
 });
@@ -160,7 +165,7 @@ test("salvar nota posta o conteúdo no negócio", async () => {
   const { db } = banco();
   const chamadas: Array<{ path: string; init?: RequestInit }> = [];
   const crm = (async (path: string, init?: RequestInit) => { chamadas.push({ path, init }); return {}; }) as CrmFn;
-  await new DossieService(db, config, crm).salvarNota("deal-1", "Perfil: Maria");
+  await new DossieService(db, config, crm, openai("").fetcher).salvarNota("deal-1", "Perfil: Maria");
   assert.equal(chamadas[0].path, "/api/deals/deal-1/notes");
   assert.equal(chamadas[0].init?.method, "POST");
   assert.deepEqual(JSON.parse(String(chamadas[0].init?.body)), { content: "Perfil: Maria" });
@@ -203,9 +208,38 @@ test("busca acha linhas de outro negócio pelo telefone e já marca a vaga do id
   const crm = (async (path: string) => path.startsWith("/api/deals?")
     ? { items: [{ id: "deal-novo", title: "Negócio Maria", status: "OPEN", contact: { name: "Maria", phone: "+5511999990000" } }] }
     : { id: "deal-novo", dealPanelFields: [{ name: "id_vaga_escolhida", value: "uuid-vaga" }] }) as CrmFn;
-  const resultado = await new DossieService(db, config, crm).buscarCandidato({ telefone: "5511999990000" });
+  const resultado = await new DossieService(db, config, crm, openai("").fetcher).buscarCandidato({ telefone: "5511999990000" });
   assert.equal(resultado.candidato?.["teste comportamental"], "Perfil analítico");
   assert.equal(resultado.candidato?.info_conducoes, "40 min, 1 condução");
   assert.equal(resultado.idVagaCrm, "uuid-vaga");
   assert.equal(resultado.vagaEscolhidaId, "101");
+});
+
+test("CEP da pessoa: repõe o zero da frente que o número perde; inválido vira null", () => {
+  assert.equal(cepDaPessoa(1310100), "01310100");
+  assert.equal(cepDaPessoa("1310100.0"), "01310100");
+  assert.equal(cepDaPessoa("06322-000"), "06322000");
+  assert.equal(cepDaPessoa("12345678"), "12345678");
+  assert.equal(cepDaPessoa(null), null);
+  assert.equal(cepDaPessoa("123"), null);
+  assert.equal(cepDaPessoa(0), null);
+});
+
+test("bairro e cidade pelo CEP (ViaCEP); CEP inexistente ou falha de rede viram null", async () => {
+  const { fetcher } = openai("");
+  assert.equal(await bairroCidadeDoCep("01310000", fetcher), "Bela Vista, São Paulo/SP");
+  assert.equal(await bairroCidadeDoCep("99999999", fetcher), null);
+  assert.equal(await bairroCidadeDoCep("01310000", async () => { throw new Error("sem rede"); }), null);
+});
+
+test("dossiê usa o bairro/cidade do CEP da pessoa (sem mandar o CEP) e o digitado vale mais", async () => {
+  const { db } = banco({ candidato: linha });
+  const ia = openai("Perfil: Maria Souza - Atendente");
+  const servico = new DossieService(db, config, semCrm, ia.fetcher);
+  await servico.gerar({ vagaId: "101", dealId: "deal-1" });
+  const texto = ia.pedidos[0].body.input[0].content.at(-1).text as string;
+  assert.match(texto, /"bairro_cidade":"Bela Vista, São Paulo\/SP"/);
+  assert.doesNotMatch(texto, /01310000/);
+  await servico.gerar({ vagaId: "101", dealId: "deal-1", manual: { bairroCidade: "Mooca, São Paulo" } });
+  assert.match(ia.pedidos[1].body.input[0].content.at(-1).text as string, /"bairro_cidade":"Mooca, São Paulo"/);
 });

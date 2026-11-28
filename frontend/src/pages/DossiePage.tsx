@@ -33,7 +33,13 @@ type CandidatoDados = {
   descricao_vaga: string | null;
 };
 
-type Busca = { negocios: Negocio[]; negocio: Negocio | null; candidato: CandidatoDados | null; vagaEscolhidaId: string | null; idVagaCrm: string | null };
+/** Onde a pessoa mora, pelo CEP do cadastro (ou do CRM). */
+type Pessoa = { cep: string | null; bairroCidade: string | null };
+type Busca = { negocios: Negocio[]; negocio: Negocio | null; candidato: CandidatoDados | null; vagaEscolhidaId: string | null; idVagaCrm: string | null; pessoa?: Pessoa };
+
+function cepFormatado(cep: string) {
+  return `${cep.slice(0, 5)}-${cep.slice(5)}`;
+}
 type Manual = { nome: string; idade: string; escolaridade: string; turno: string; bairroCidade: string };
 type Resultado = { dossie: string; tipo: "CLT" | "Estágio"; modelo: string; vaga: Vaga; curriculo: "enviado" | "banco" | "nenhum" };
 
@@ -87,7 +93,7 @@ function Indicador({ ativo, children }: { ativo: boolean; children: React.ReactN
 }
 
 /** Dados do negócio e da linha de candidatos_dados que vão para o dossiê. */
-function ResumoCandidato({ negocio, candidato }: { negocio: Negocio; candidato: CandidatoDados | null }) {
+function ResumoCandidato({ negocio, candidato, pessoa }: { negocio: Negocio; candidato: CandidatoDados | null; pessoa?: Pessoa }) {
   return (
     <div className="grid gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
       <p>
@@ -101,6 +107,13 @@ function ResumoCandidato({ negocio, candidato }: { negocio: Negocio; candidato: 
           <p>
             Cadastro: {[candidato.nome, candidato.idade != null && candidato.idade !== "" ? `${candidato.idade} anos` : null, candidato.escolaridade, candidato.turno ? `turno ${candidato.turno}` : null].filter(Boolean).join(" · ") || "sem dados cadastrais"}
           </p>
+          {pessoa?.cep && pessoa.bairroCidade ? (
+            <p>Mora em: {pessoa.bairroCidade} (CEP {cepFormatado(pessoa.cep)})</p>
+          ) : pessoa?.cep ? (
+            <p className="text-amber-800">O CEP {cepFormatado(pessoa.cep)} não foi encontrado no ViaCEP. Preencha "Bairro e cidade" abaixo para o dossiê dizer onde a pessoa mora.</p>
+          ) : (
+            <p className="text-amber-800">Sem CEP no cadastro nem no CRM. Preencha "Bairro e cidade" abaixo para o dossiê dizer onde a pessoa mora.</p>
+          )}
           <div className="flex flex-wrap gap-1.5">
             <Indicador ativo={Boolean(candidato.resumo_cv)}>Resumo do CV</Indicador>
             <Indicador ativo={Boolean(candidato["teste comportamental"])}>Teste comportamental</Indicador>
@@ -279,7 +292,7 @@ export function DossiePage() {
                         </Select>
                       </Field>
                     ) : null}
-                    {busca.negocio ? <ResumoCandidato negocio={busca.negocio} candidato={candidato} /> : null}
+                    {busca.negocio ? <ResumoCandidato negocio={busca.negocio} candidato={candidato} pessoa={busca.pessoa} /> : null}
                     <button type="button" className="flex w-fit items-center gap-1 text-xs font-semibold text-slate-500 hover:text-rose-600" onClick={limparNegocio}>
                       <X size={13} /> Não usar o CRM
                     </button>
@@ -344,7 +357,7 @@ export function DossiePage() {
                   <Input placeholder={candidato?.turno ?? "Ex.: manhã"} value={manual.turno} onChange={(event) => setManual({ ...manual, turno: event.target.value })} />
                 </Field>
                 <Field label="Bairro e cidade">
-                  <Input placeholder="Ex.: Mooca, São Paulo" value={manual.bairroCidade} onChange={(event) => setManual({ ...manual, bairroCidade: event.target.value })} />
+                  <Input placeholder={busca?.pessoa?.bairroCidade ?? "Ex.: Mooca, São Paulo"} value={manual.bairroCidade} onChange={(event) => setManual({ ...manual, bairroCidade: event.target.value })} />
                 </Field>
               </div>
             </Passo>

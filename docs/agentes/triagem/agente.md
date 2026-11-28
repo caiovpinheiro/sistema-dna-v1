@@ -1,6 +1,6 @@
 # Agente — Triagem
 
-> Última revisão: 2026-11-28 (endereço e CEP da empresa no cartão da busca e no Gerador de dossiês)
+> Última revisão: 2026-11-28 (endereço da empresa no texto para a pessoa; dossiê usa o bairro/cidade do CEP da pessoa e repõe o zero do CEP)
 
 ## Para que serve
 
@@ -82,7 +82,8 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 
 ## Regras e comportamentos importantes
 
-- **Endereço da empresa na busca**: cada cartão mostra, embaixo do bairro/cidade (`location`), a rua, o número, o complemento e o CEP da empresa (`address`, montado por `enderecoDaEmpresa` em `triagem.service.ts` a partir de `public.empresa`; sem CEP na empresa, usa o da vaga). Sem endereço, o cartão diz "Endereço da empresa não cadastrado". O texto copiado para a pessoa não mudou (continua só com bairro/cidade). No Gerador de dossiês, `listarVagas` devolve `endereco` do mesmo jeito: o filtro procura também nele e, com a vaga escolhida, aparece "Local da empresa" abaixo da lista.
+- **Endereço da empresa na busca**: cada cartão mostra, embaixo do bairro/cidade (`location`), a rua, o número, o complemento e o CEP da empresa (`address`, montado por `enderecoDaEmpresa` em `triagem.service.ts` a partir de `public.empresa`; sem CEP na empresa, usa o da vaga). Sem endereço, o cartão diz "Endereço da empresa não cadastrado". O texto copiado para a pessoa (`textoParaCandidato`) traz o endereço completo numa linha: `📍 Rua, número - bairro, cidade · CEP` (`enderecoParaTexto` em `frontend/src/lib/triagem-matching.ts`; sem `address`, fica só o bairro/cidade). No Gerador de dossiês, `listarVagas` devolve `endereco` do mesmo jeito: o filtro procura também nele e, com a vaga escolhida, aparece "Local da empresa" abaixo da lista.
+- **Onde a pessoa mora no dossiê** (`cepDaPessoa`, `bairroCidadeDoCep` em `dossie.service.ts`): o CEP de `public.candidatos_dados` é numérico, então CEP que começa com 0 (01310-100) chegava como 1310100 e não servia. Agora o `SQL_CANDIDATO` devolve o CEP como texto com 8 dígitos (`lpad`), `cepDaPessoa` repõe o zero também no que vem do CRM (campo `cep` do painel do negócio, que completa o banco quando falta). Com o CEP, o ViaCEP dá "Bairro, Cidade/UF": a busca devolve `pessoa: { cep, bairroCidade }` (a tela mostra "Mora em: …", ou um aviso quando não há CEP ou o ViaCEP não acha, e usa o bairro como sugestão no campo "Bairro e cidade") e o `gerar` manda `bairro_cidade` à IA quando o operador não digitou. O CEP em si continua fora do prompt (`FORA_DO_PROMPT`). Sem negócio (como no MCP), nada disso é consultado.
 - **Filtro de vagas do Dossiê**: usa `combinaBusca` (cada palavra em cargo, empresa, local, endereço ou tipo, em qualquer ordem e sem acento), com o histórico do navegador desligado.
 - **Filtros da busca** (triagem.service.ts:136-165):
   - distância em linha reta menor ou igual a `raioKm` (1 a 100, padrão 10; a tela oferece 5/10/15/20/30/50);
