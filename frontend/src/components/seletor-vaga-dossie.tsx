@@ -67,11 +67,11 @@ function opcoesDe(valores: Array<string | null | undefined>) {
   return [...contagem.entries()].sort(([a], [b]) => a.localeCompare(b, "pt-BR"));
 }
 
-/** Etiqueta do tipo: Estágio em azul, CLT em roxo. */
+/** Etiqueta do tipo nas cores do resto do sistema (Badge): Estágio em roxo, CLT em azul. */
 export function EtiquetaTipo({ tipo }: { tipo: VagaSeletor["tipo"] }) {
   const estagio = tipo === "Estágio";
   return (
-    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", estagio ? "bg-blue-50 text-blue-800" : "bg-violet-50 text-violet-800")}>
+    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold", estagio ? "bg-violet-50 text-violet-800" : "bg-blue-50 text-blue-800")}>
       {estagio ? <GraduationCap size={13} aria-hidden /> : <FileText size={13} aria-hidden />}
       {tipo}
     </span>
