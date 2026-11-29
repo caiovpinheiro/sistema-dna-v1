@@ -54,7 +54,9 @@ export async function buildGateway(cfg: GatewayConfig, opcoes: { relogio?: () =>
     forceCloseConnections: "idle",
   }) as unknown as FastifyInstance;
 
+  // Qualquer Content-Type chega ao handler como Buffer: o handler decide (a sondagem do ChatGPT antes do login não manda JSON válido).
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (_r, body, done) => done(null, body));
+  app.addContentTypeParser("*", { parseAs: "buffer" }, (_r, body, done) => done(null, body));
   await app.register(rateLimit, {
     max: cfg.rateLimitPorMin, timeWindow: "1 minute",
     allowList: (req) => req.url === "/health" || req.url === "/ready",
@@ -129,19 +131,31 @@ export async function buildGateway(cfg: GatewayConfig, opcoes: { relogio?: () =>
     const rpc = (status: number, code: number, message: string) => reply.code(status).send({ jsonrpc: "2.0", error: { code, message }, id: null });
     if (!SLUG.test(slug)) return reply.code(404).send({ error: { code: "INTEGRACAO_NAO_ENCONTRADA", message: "Integração não encontrada." } });
     if (verificador.encerrando) return reply.code(503).header("retry-after", "5").send({ error: { code: "ENCERRANDO", message: "Gateway encerrando." } });
-    if (!Buffer.isBuffer(request.body)) return rpc(415, -32600, "Use Content-Type: application/json.");
-    let mensagem: any;
-    try { mensagem = JSON.parse(request.body.toString("utf8")); } catch { return rpc(400, -32700, "JSON inválido."); }
-    if (Array.isArray(mensagem) || typeof mensagem !== "object" || mensagem === null || mensagem.jsonrpc !== "2.0" || typeof mensagem.method !== "string") {
-      return rpc(400, -32600, "Requisição JSON-RPC inválida (lotes não são aceitos).");
-    }
     const token = bearerDe(request.headers.authorization);
+    // Sem token, uma requisição que não é JSON-RPC válido (ex.: a sondagem do ChatGPT antes do login, sem corpo) recebe o desafio
+    // OAuth (401 + WWW-Authenticate) em vez de 415/400: é assim que o cliente descobre que precisa de OAuth.
+    const desafio = () => reply.code(401).header("www-authenticate", wwwAuth(slug)(false)).send({ error: { code: "TOKEN_AUSENTE", message: "Autenticação necessária." } });
+    if (token && !String(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return rpc(415, -32600, "Use Content-Type: application/json.");
+    if (!Buffer.isBuffer(request.body) || request.body.length === 0) return token ? rpc(415, -32600, "Envie um corpo JSON-RPC (Content-Type: application/json).") : desafio();
+    let mensagem: any;
+    try { mensagem = JSON.parse(request.body.toString("utf8")); } catch { return token ? rpc(400, -32700, "JSON inválido.") : desafio(); }
+    if (Array.isArray(mensagem) || typeof mensagem !== "object" || mensagem === null || mensagem.jsonrpc !== "2.0" || typeof mensagem.method !== "string") {
+      return token ? rpc(400, -32600, "Requisição JSON-RPC inválida (lotes não são aceitos).") : desafio();
+    }
     diagnostico.set(request, { metodo: String(mensagem.method).slice(0, 60), comToken: Boolean(token), ...(typeof mensagem.params?.name === "string" ? { ferramenta: mensagem.params.name.slice(0, 80) } : {}) });
     // Descoberta inicial sem login (ChatGPT): só initialize/ping/notificações/tools/list, e apenas metadados das ferramentas
     // LIGADAS na integração. Qualquer outra coisa (inclusive tools/call) exige OAuth.
     const metodoAnonimo = String(mensagem.method);
     const anonimoPermitido = cfg.descobertaPublica && ["initialize", "ping", "notifications/initialized", "tools/list"].includes(metodoAnonimo);
     if (!token && !anonimoPermitido) return reply.code(401).header("www-authenticate", wwwAuth(slug)(false)).send({ error: { code: "TOKEN_AUSENTE", message: "Autenticação necessária." } });
+
+    // Método fora do que o gateway implementa (ex.: server/discover, de versões novas do protocolo): erro JSON-RPC padrão
+    // "método não encontrado" com HTTP 200, para o cliente voltar ao fluxo normal (initialize) sem tratar como falha de transporte.
+    const METODOS = new Set(["initialize", "ping", "tools/list", "tools/call"]);
+    if (!METODOS.has(metodoAnonimo) && !metodoAnonimo.startsWith("notifications/")) {
+      if (mensagem.id === undefined || mensagem.id === null) return reply.code(202).send();
+      return reply.code(200).send({ jsonrpc: "2.0", id: mensagem.id, error: { code: ErrorCode.MethodNotFound, message: "Método não encontrado." } });
+    }
 
     let tools: unknown[] = [];
     let resultado: unknown = null;
