@@ -69,6 +69,7 @@ Nome estável (nunca renomeado) · descrição em português dizendo quando e co
 - **Dossiê**: `gerar_dossie` só devolve texto (`gravado_no_crm: false`); `salvarNota` nunca é chamado e o CRM não é consultado. À IA vão nome, escolaridade, turno e resumos mascarados e filtrados (sem sexo, idade, telefone, CEP).
 - **Integração com o CRM Bwipo**: `localizar_candidato_por_deal` liga os sistemas **somente** por `deal_id` exato gravado no candidato; os resultados de candidato, processo e dossiê expõem o `deal_id` quando existe. Não há correspondência presumida por nome, telefone ou CPF, e o histórico de conversas continua sendo do MCP do CRM.
 - **Modelos de vaga** usam leitura pura (`modelosSomenteLeitura`), sem o DDL do espelho. **Empresas** usam o repository, sem os efeitos colaterais do service.
+- **Schemas publicados só com padrões portáveis.** O ChatGPT valida o schema de cada ferramenta ao conectar e recusa a conexão inteira (`MCP_ACTION_DISCOVERY_FAILED`, "Invalid MCP tool schema") se um `pattern` usar escape de propriedade Unicode (letras com `p` e chaves), lookbehind ou grupo nomeado: funcionam em JavaScript, mas não em validadores de outras linguagens. `padraoPortavel` e `tiraPadroesNaoPortaveis` (`backend/src/mcp/registro.ts`) tiram do catálogo publicado qualquer `pattern` fora do conjunto simples; a validação de verdade continua no servidor (zod). Teste: `mcp-ferramentas-unit.test.ts`.
 
 ## Descoberta inicial sem login (ChatGPT)
 

@@ -154,9 +154,28 @@ export type DescricaoCatalogo = {
   _meta: { securitySchemes: Array<{ type: "oauth2"; scopes: string[] }>; dnawork: { modulo: string; consumo: string; limitePorHora: number | null; permissoesIndividuais: string[] } };
 };
 
+/**
+ * Padrão (`pattern`) que qualquer validador de JSON Schema entende: só classes de caracteres simples, âncoras, quantificadores
+ * e os escapes \d, \w e \s. Escapes de propriedade Unicode (\p{L}), lookbehind, grupos nomeados e afins funcionam no JavaScript,
+ * mas validadores de outras linguagens (como o Python do ChatGPT) recusam o schema inteiro da ferramenta.
+ */
+export function padraoPortavel(padrao: string): boolean {
+  return /^[\^$\w\[\]\-\\{}+*?.,:' ()|]*$/.test(padrao) && !/\\[pPkbB]|\(\?/.test(padrao);
+}
+
+/** Remove do schema PUBLICADO os padrões não portáveis. A validação de verdade continua no servidor (zod) e não muda. */
+function tiraPadroesNaoPortaveis(no: unknown): void {
+  if (Array.isArray(no)) { no.forEach(tiraPadroesNaoPortaveis); return; }
+  if (!no || typeof no !== "object") return;
+  const objeto = no as Record<string, unknown>;
+  if (typeof objeto.pattern === "string" && !padraoPortavel(objeto.pattern)) delete objeto.pattern;
+  Object.values(objeto).forEach(tiraPadroesNaoPortaveis);
+}
+
 const jsonSchema = (schema: ZodTypeAny) => {
   const resultado = zodToJsonSchema(schema, { target: "jsonSchema7", $refStrategy: "none" }) as Record<string, unknown>;
   delete resultado.$schema;
+  tiraPadroesNaoPortaveis(resultado);
   return resultado;
 };
 

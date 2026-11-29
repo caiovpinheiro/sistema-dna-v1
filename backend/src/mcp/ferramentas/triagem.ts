@@ -117,7 +117,7 @@ export const gerarMensagemApresentacaoVaga = definir({
     "Monta o RASCUNHO da mensagem para apresentar uma vaga ao candidato, no formato padrão do DNA Work (cargo, local, salário e benefícios, horário), usando só os dados atuais da vaga. " +
     "Não envia nada ao candidato. O colaborador revisa e personaliza antes de enviar; não acrescente informações que não estejam nos fatos retornados.",
   modulo: "triagem", paginas: ["triagem", "vagas"], consumo: "puro",
-  entrada: z.object({ id_vaga: z.string().trim().min(1).max(64), primeiro_nome: z.string().trim().min(2).max(30).regex(/^[\p{L}' -]+$/u, "Use só o primeiro nome (letras).").optional() }).strict(),
+  entrada: z.object({ id_vaga: z.string().trim().min(1).max(64), primeiro_nome: z.string().trim().min(2).max(30).regex(/^[\p{L}' -]+$/u, "Use só o primeiro nome (letras).").describe("Primeiro nome da pessoa (só letras, espaço, apóstrofo ou hífen).").optional() }).strict(),
   saida: z.object({
     id_vaga: z.string(), link: saidaLink, mensagem: z.string(),
     fatos_utilizados: z.object({ cargo: z.string().nullable(), local: z.string().nullable(), remuneracao: z.number().nullable(), beneficios: z.string().nullable(), horario: z.string().nullable() }).strict(),

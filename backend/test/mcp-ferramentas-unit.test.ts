@@ -393,3 +393,28 @@ test("a documentação lista exatamente as ferramentas do registro (inventário 
   const documentadas = [...doc.matchAll(/^\| `([a-z_]+)` \|/gm)].map((m) => m[1]);
   assert.deepEqual([...new Set(documentadas)].sort(), [...nomes].sort(), "há ferramenta documentada que não existe ou vice-versa");
 });
+
+test("schemas publicados no catálogo só usam padrões portáveis (o ChatGPT recusa a ferramenta inteira com \\p{L} e afins)", async () => {
+  const { descreverFerramenta, padraoPortavel } = await import("../src/mcp/registro.js");
+  assert.equal(padraoPortavel("^[\\p{L}' -]+$"), false);
+  assert.equal(padraoPortavel("(?<=a)b"), false);
+  assert.equal(padraoPortavel("^\\d{4}-\\d{2}-\\d{2}$"), true);
+  assert.equal(padraoPortavel("^[A-Za-z0-9_.:-]+$"), true);
+  assert.equal(padraoPortavel("^[a-z0-9-]+$"), true);
+  const achados: string[] = [];
+  const visita = (no: unknown, onde: string) => {
+    if (Array.isArray(no)) return no.forEach((x, i) => visita(x, `${onde}[${i}]`));
+    if (!no || typeof no !== "object") return;
+    for (const [k, v] of Object.entries(no as Record<string, unknown>)) {
+      if (k === "pattern" && typeof v === "string" && !padraoPortavel(v)) achados.push(`${onde}: ${v}`);
+      visita(v, `${onde}.${k}`);
+    }
+  };
+  for (const f of registro.listar()) { const d = descreverFerramenta(f); visita(d.inputSchema, `${d.nome}.in`); visita(d.outputSchema, `${d.nome}.out`); }
+  assert.deepEqual(achados, []);
+  // A validação de verdade continua no servidor: nome com caractere fora do permitido segue recusado.
+  invalida("gerar_mensagem_apresentacao_vaga", { id_vaga: "V1", primeiro_nome: "Ma<ria>" });
+  const publicado = descreverFerramenta(pegar("gerar_mensagem_apresentacao_vaga")).inputSchema as { properties: Record<string, Record<string, unknown>> };
+  assert.equal(publicado.properties.primeiro_nome.pattern, undefined);
+  assert.match(String(publicado.properties.primeiro_nome.description), /Primeiro nome/);
+});
