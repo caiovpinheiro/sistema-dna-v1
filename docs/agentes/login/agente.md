@@ -1,6 +1,6 @@
 # Agente — Login
 
-> Última revisão: 2026-11-26 (limite de pedidos por pessoa atrás do proxy); (commit df7000a, parâmetro next)
+> Última revisão: 2026-11-28 (administrador do ambiente ganha linha espelho em app_usuario para usar o MCP); limite de pedidos por pessoa atrás do proxy; parâmetro next
 
 ## Para que serve
 
@@ -67,7 +67,7 @@ Variáveis de ambiente (só nomes): `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD
 - Rota pública nova (webhook) precisa entrar na lista do hook em `app.ts`, senão recebe 401.
 - `logout()` faz `await api(...)` sem `try`: se a sessão já expirou, a API devolve 401, `api()` lança erro e o redirecionamento para `/login` não acontece (o usuário só vê o erro). Mudar com cuidado.
 - `/auth/logout` não está na lista pública, então exige cookie válido.
-- Se alguém criar em `app_usuario` uma linha com o mesmo e-mail de `ADMIN_EMAIL`, a senha do ambiente deixa de funcionar para esse e-mail.
+- No primeiro login do administrador do ambiente, `garantirAdminEspelho` (`routes/index.ts`) cria/atualiza a linha dele em `app_usuario` (`ativo`, `admin`, `senha_hash` reservada que nunca autentica) e o JWT passa a ter o id dessa linha em `sub`. Assim o MCP (vínculo, consentimento, auditoria) o trata como usuário real. A senha do ambiente vale sempre para o e-mail do administrador; se a linha não puder ser criada, o `sub` continua `bootstrap-admin`. Sessões antigas com `bootstrap-admin` precisam sair e entrar de novo para usar o MCP.
 - O log do Fastify redige `cookie`, `authorization` e `req.body.password`; não registre o corpo do login em outro lugar.
 - Os testes sobem o app com `ADMIN_EMAIL`/`ADMIN_PASSWORD` próprios de teste; mudar a lógica de bootstrap quebra `escopo.test.ts`.
 

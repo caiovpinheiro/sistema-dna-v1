@@ -16,7 +16,7 @@ type Pedido = { client_id?: string; resource?: string | string[]; redirect_uri?:
 
 /**
  * Tela de consentimento (a página React vem na Fase 4): estas duas rotas usam a sessão do painel (cookie).
- * Quem aprova é o usuário logado agora; o bootstrap-admin, sem linha em app_usuario, nunca passa.
+ * Quem aprova é o usuário logado agora. O administrador do ambiente passa a ter linha em app_usuario no primeiro login; sessões antigas (sub "bootstrap-admin") precisam entrar de novo.
  */
 export function registrarConsentimento(app: FastifyInstance, deps: { db: Pool; provider: Provider; mcp: McpConfig; acesso: AcessoService; registro: RegistroFerramentas }): void {
   const { db, provider, mcp, acesso, registro } = deps;
@@ -26,7 +26,7 @@ export function registrarConsentimento(app: FastifyInstance, deps: { db: Pool; p
       "SELECT id::text AS id, nome, email FROM dna_work.app_usuario WHERE id::text = $1 AND ativo = true",
       [request.user.sub],
     );
-    return rows[0] ?? null; // sub "bootstrap-admin" não existe na tabela
+    return rows[0] ?? null; // sessão antiga com sub "bootstrap-admin" não existe na tabela: sair e entrar de novo cria a linha do administrador
   }
 
   async function carregar(request: FastifyRequest, uid: string) {

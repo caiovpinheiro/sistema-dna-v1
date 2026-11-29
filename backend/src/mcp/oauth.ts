@@ -170,7 +170,7 @@ export function criarProvider(db: Pool, config: AppConfig, mcp: McpConfig, chave
     },
     rotateRefreshToken: true,
     issueRefreshToken: async (_ctx, client) => client.grantTypeAllowed("refresh_token"),
-    // Conta = usuário real, ativo, do painel. O bootstrap-admin (sem linha em app_usuario) nunca existe aqui.
+    // Conta = usuário real, ativo, do painel. O administrador do ambiente existe aqui depois do primeiro login (linha espelho); sessão antiga "bootstrap-admin" não.
     findAccount: async (_ctx, id) => {
       const { rows } = await db.query("SELECT 1 FROM dna_work.app_usuario WHERE id::text = $1 AND ativo = true", [id]);
       if (!rows.length) return undefined;

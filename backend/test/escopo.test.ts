@@ -542,3 +542,27 @@ test("gera acesso ao portal, mostra a senha só na resposta e não a guarda", as
   const redefinida = await db.query(`select senha_envio, senha_u, atualiza_senha from dna_work.usuario_empresa where empresa_u = $1`, [id]);
   assert.deepEqual(redefinida.rows[0], { senha_envio: null, senha_u: null, atualiza_senha: 1 });
 });
+
+test("o administrador do ambiente vira usuário do painel (linha espelho) e pode ser usado no MCP", async () => {
+  const consulta = () => db.query("SELECT id::text AS id, ativo, admin, senha_hash FROM dna_work.app_usuario WHERE lower(email) = 'admin@dnawork.local'");
+  const antes = await consulta();
+  assert.equal(antes.rows.length, 1, "o login do before cria a linha espelho");
+  assert.equal(antes.rows[0].ativo, true);
+  assert.equal(antes.rows[0].admin, true);
+  assert.ok(!String(antes.rows[0].senha_hash).startsWith("$argon2"), "a linha espelho não guarda senha");
+  // Entrar de novo reaproveita a mesma linha e continua exigindo a senha do ambiente.
+  const outra = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "admin@dnawork.local", password: "Teste-Seguro-123" } });
+  assert.equal(outra.statusCode, 200);
+  assert.equal((await consulta()).rows.length, 1);
+  const errada = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "admin@dnawork.local", password: "outra-senha" } });
+  assert.equal(errada.statusCode, 401);
+  const reservada = await app.inject({ method: "POST", url: "/api/v1/auth/login", payload: { email: "admin@dnawork.local", password: "!administrador-do-ambiente" } });
+  assert.equal(reservada.statusCode, 401, "a marca interna não funciona como senha");
+  // A sessão carrega o id real e aparece na lista de colaboradores que podem ser vinculados ao MCP.
+  const me = await call("GET", "/api/v1/auth/me");
+  assert.equal(me.statusCode, 200);
+  assert.equal(me.json().data.admin, true);
+  // O administrador continua protegido contra exclusão.
+  const apagar = await call("DELETE", `/api/v1/configuracoes/usuarios/${antes.rows[0].id}`);
+  assert.ok([409, 404].includes(apagar.statusCode), String(apagar.statusCode));
+});
