@@ -183,6 +183,8 @@ export class LegadoService {
       )
       AND e.sede::text = '10'
       AND e.usa_asaas::text IN ('1', '2')
+      -- Empresa inativa não entra no faturamento (ex.: Distribuidora Pomini, inativa com contrato ainda aberto).
+      AND e.status::text = '1'
       AND ($5 = '' OR trim(e.datafechamento::text) = $5 OR ltrim(trim(e.datafechamento::text), '0') = ltrim($5, '0'))
       AND ${condicaoPorPalavras(["e.razao_social", "e.nome_fantasia"], "$6", ["e.cnpj"])}
       GROUP BY e.id_empresa, e.razao_social, e.nome_fantasia, e.cnpj, e.datafechamento, e.tipo_empresa, e.matriz, e.usa_asaas
