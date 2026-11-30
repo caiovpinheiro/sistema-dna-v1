@@ -42,9 +42,32 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
     const u = await usuario(request);
     return ok(await svc.criarConversa(u.id, request.body?.titulo));
   });
-  api.patch(`${base}/conversas/:id`, { schema: { params: id, body: z.object({ titulo: z.string().trim().min(1).max(200) }) } }, async (request) => {
+  // Renomear e compartilhar com a equipe: só o dono.
+  api.patch(`${base}/conversas/:id`, {
+    schema: { params: id, body: z.object({ titulo: z.string().trim().min(1).max(200).optional(), compartilhada: z.boolean().optional() }) },
+  }, async (request) => {
     const u = await usuario(request);
-    return ok(await svc.renomear(u.id, request.params.id, request.body.titulo));
+    return ok(await svc.atualizar(u.id, request.params.id, request.body));
+  });
+  // Conversas compartilhadas por outros colegas (somente leitura) e cópia para continuar.
+  api.get(`${base}/compartilhadas`, { schema: { querystring: pagina } }, async (request) => {
+    const u = await usuario(request);
+    return ok(await svc.listarCompartilhadas(u.id, request.query.antes, request.query.limite ?? 30));
+  });
+  api.post(`${base}/conversas/:id/copiar`, { schema: { params: id } }, async (request) => {
+    const u = await usuario(request);
+    return ok(await svc.copiar(u.id, request.params.id));
+  });
+  // Imagem anexada (dono da conversa ou conversa compartilhada).
+  api.get(`${base}/anexos/:id`, { schema: { params: id } }, async (request, reply) => {
+    const u = await usuario(request);
+    const anexo = await svc.anexo(u.id, request.params.id);
+    return reply
+      .header("content-type", anexo.mime)
+      .header("cache-control", "private, max-age=3600")
+      .header("content-disposition", "inline")
+      .header("x-content-type-options", "nosniff")
+      .send(anexo.dados);
   });
   api.delete(`${base}/conversas/:id`, { schema: { params: id } }, async (request) => {
     const u = await usuario(request);
@@ -57,10 +80,19 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
 
   // Geração em SSE: erros antes de abrir o stream saem em JSON (limites, orçamento, worker fora); depois, como eventos.
   api.post(`${base}/conversas/:id/mensagens`, {
-    schema: { params: id, body: z.object({ conteudo: z.string().trim().min(1).max(12_000), cliente_id: z.string().uuid() }) },
+    // Até 4 imagens de 4 MB em base64 (~22 MB) cabem no limite desta rota.
+    bodyLimit: 24 * 1024 * 1024,
+    schema: {
+      params: id,
+      body: z.object({
+        conteudo: z.string().trim().max(12_000).default(""),
+        cliente_id: z.string().uuid(),
+        imagens: z.array(z.object({ mime: z.string().max(30), dados: z.string().min(8).max(6_000_000) })).max(4).optional(),
+      }),
+    },
   }, async (request, reply) => {
     const u = await usuario(request);
-    await svc.gerar(u, request.params.id, { modo: "nova", conteudo: request.body.conteudo, clienteId: request.body.cliente_id }, reply.raw, () => reply.hijack());
+    await svc.gerar(u, request.params.id, { modo: "nova", conteudo: request.body.conteudo, clienteId: request.body.cliente_id, imagens: request.body.imagens }, reply.raw, () => reply.hijack());
   });
   api.post(`${base}/conversas/:id/regenerar`, { schema: { params: id, body: z.object({ cliente_id: z.string().uuid() }) } }, async (request, reply) => {
     const u = await usuario(request);

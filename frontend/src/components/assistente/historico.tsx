@@ -1,13 +1,28 @@
 import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { Check, MessageSquare, Pencil, SquarePen, Trash2, X } from "lucide-react";
+import { Check, MessageSquare, Pencil, SquarePen, Trash2, Users, X } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import { Alerta } from "@/components/pagina";
 import { Button, Skeleton, cn } from "@/components/ui";
 import { api, type Envelope } from "@/lib/api";
-import { BASE_ASSISTENTE, mensagemDeErro, type Conversa, type PaginaConversas } from "@/lib/assistente";
+import { BASE_ASSISTENTE, mensagemDeErro, type Conversa, type ConversaCompartilhada, type PaginaConversas } from "@/lib/assistente";
 
 export const CHAVE_CONVERSAS = ["assistente", "conversas"] as const;
-type Cache = InfiniteData<Envelope<PaginaConversas>, string | null>;
+export const CHAVE_COMPARTILHADAS = ["assistente", "compartilhadas"] as const;
+
+/**
+ * Selo "Compartilhada" (lista e barra do chat do dono). `compacto`: só o ícone, para não engolir o título na lateral
+ * (o texto fica no `title` e para leitor de tela).
+ */
+export function SeloCompartilhada({ compacto }: { compacto?: boolean }) {
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-md bg-cyan-50 py-0.5 text-[10px] font-semibold text-cyan-800", compacto ? "px-1" : "px-1.5")} title="Compartilhada com a equipe">
+      <Users size={compacto ? 11 : 10} aria-hidden />
+      <span className={compacto ? "sr-only" : undefined}>Compartilhada</span>
+    </span>
+  );
+}
+
+type Cache =InfiniteData<Envelope<PaginaConversas>, string | null>;
 
 export const tituloDe = (c: Pick<Conversa, "titulo"> | null | undefined) => c?.titulo?.trim() || "Nova conversa";
 
@@ -52,7 +67,19 @@ function agrupar(conversas: Conversa[]) {
   return grupos;
 }
 
-export function Historico({ conversas, carregando, erro, temMais, carregandoMais, onMais, atual, onEscolher, onNova, onApagada }: {
+/** Estado da lista "Compartilhadas com a equipe" (`GET /compartilhadas`, paginada com `antes`). */
+export type ListaCompartilhadas = {
+  itens: ConversaCompartilhada[];
+  carregando: boolean;
+  erro: boolean;
+  temMais: boolean;
+  carregandoMais: boolean;
+  onMais: () => void;
+};
+
+const TITULO_SECAO = "px-2 pb-1 pt-3 text-xs font-bold text-navy-900";
+
+export function Historico({ conversas, carregando, erro, temMais, carregandoMais, onMais, atual, onEscolher, onNova, onApagada, compartilhadas }: {
   conversas: Conversa[];
   carregando: boolean;
   erro: boolean;
@@ -63,6 +90,7 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
   onEscolher: (id: string) => void;
   onNova: () => void;
   onApagada: (id: string) => void;
+  compartilhadas: ListaCompartilhadas;
 }) {
   const client = useQueryClient();
   const [editando, setEditando] = useState<{ id: string; valor: string } | null>(null);
@@ -98,13 +126,14 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
       </div>
       {aviso ? <div className="px-3 pb-2"><Alerta>{aviso}</Alerta></div> : null}
       <nav aria-label="Histórico de conversas" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <h2 className={cn(TITULO_SECAO, "pt-0")}>Minhas conversas</h2>
         {carregando ? <div className="grid gap-2 px-1"><Skeleton className="h-8" /><Skeleton className="h-8" /><Skeleton className="h-8" /></div> : null}
         {erro ? <div className="px-1"><Alerta>Não foi possível carregar o histórico.</Alerta></div> : null}
         {!carregando && !erro && !conversas.length ? <p className="px-2 py-4 text-sm text-slate-500">Suas conversas aparecem aqui.</p> : null}
         {agrupar(conversas).map((grupo) => (
           <div key={grupo.rotulo} className="mt-2 first:mt-0">
             <p className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{grupo.rotulo}</p>
-            <ul className="grid gap-0.5">
+            <ul className="grid grid-cols-1 gap-0.5">
               {grupo.itens.map((c) => {
                 const ativo = c.id === atual;
                 if (editando?.id === c.id) {
@@ -131,6 +160,7 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
                       className={cn("flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2 text-left text-sm", ativo ? "font-semibold text-cyan-800" : "text-slate-700")}>
                       <MessageSquare size={14} className="shrink-0 opacity-60" />
                       <span className="truncate">{tituloDe(c)}</span>
+                      {c.compartilhada ? <SeloCompartilhada compacto /> : null}
                     </button>
                     <span className={cn("flex shrink-0 items-center pr-1 transition", ativo ? "opacity-100" : "opacity-100 lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100")}>
                       <button type="button" aria-label={`Renomear “${tituloDe(c)}”`} title="Renomear" onClick={() => setEditando({ id: c.id, valor: c.titulo ?? "" })}
@@ -150,7 +180,42 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
             {carregandoMais ? "Carregando…" : "Carregar conversas anteriores"}
           </button>
         ) : null}
+        <Compartilhadas lista={compartilhadas} atual={atual} onEscolher={onEscolher} />
       </nav>
     </div>
+  );
+}
+
+/** Conversas que colegas compartilharam: só abrir (leitura); renomear e apagar ficam com o dono. */
+function Compartilhadas({ lista, atual, onEscolher }: { lista: ListaCompartilhadas; atual: string | null; onEscolher: (id: string) => void }) {
+  return (
+    <section aria-label="Compartilhadas com a equipe" className="mt-4 border-t border-slate-200 pt-1">
+      <h2 className={TITULO_SECAO}>Compartilhadas com a equipe</h2>
+      {lista.carregando ? <div className="grid gap-2 px-1"><Skeleton className="h-10" /><Skeleton className="h-10" /></div> : null}
+      {lista.erro ? <div className="px-1"><Alerta>Não foi possível carregar as conversas compartilhadas.</Alerta></div> : null}
+      {!lista.carregando && !lista.erro && !lista.itens.length ? <p className="px-2 py-2 text-xs text-slate-500">Quando um colega compartilhar uma conversa, ela aparece aqui.</p> : null}
+      <ul className="grid grid-cols-1 gap-0.5">
+        {lista.itens.map((c) => {
+          const ativo = c.id === atual;
+          return (
+            <li key={c.id}>
+              <button type="button" aria-current={ativo ? "page" : undefined} onClick={() => onEscolher(c.id)} title={`${tituloDe(c)} · de ${c.dono.nome}`}
+                className={cn("flex w-full min-w-0 items-start gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition", ativo ? "bg-cyan-50 font-semibold text-cyan-800" : "text-slate-700 hover:bg-slate-100")}>
+                <Users size={14} className="mt-0.5 shrink-0 opacity-60" />
+                <span className="grid min-w-0">
+                  <span className="truncate">{tituloDe(c)}</span>
+                  <span className="truncate text-xs font-normal text-slate-500">{c.dono.nome}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {lista.temMais ? (
+        <button type="button" onClick={lista.onMais} disabled={lista.carregandoMais} className="mt-2 w-full rounded-lg px-2 py-2 text-sm font-semibold text-cyan-700 hover:bg-cyan-50 disabled:opacity-50">
+          {lista.carregandoMais ? "Carregando…" : "Carregar mais compartilhadas"}
+        </button>
+      ) : null}
+    </section>
   );
 }

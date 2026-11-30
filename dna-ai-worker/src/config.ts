@@ -13,7 +13,8 @@ const schema = z.object({
   DNA_AI_FILA_MAX: z.coerce.number().int().min(0).max(10_000).default(16),
   DNA_AI_TIMEOUT_MAX_MS: z.coerce.number().int().min(1000).max(900_000).default(180_000),
   DNA_AI_DESCOBERTA_TIMEOUT_MS: z.coerce.number().int().min(200).max(60_000).default(8_000),
-  DNA_AI_MAX_BODY_BYTES: z.coerce.number().int().min(1024).max(10_000_000).default(2_000_000),
+  // Até 4 imagens de 4 MB em base64 (~22 MB) mais o histórico.
+  DNA_AI_MAX_BODY_BYTES: z.coerce.number().int().min(1024).max(40_000_000).default(25_000_000),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(500).max(900_000).default(30_000),
 });
 

@@ -1,11 +1,14 @@
 import { AlertTriangle, Check, Copy, Info, Loader2, RefreshCw, Sparkles, ThumbsDown, ThumbsUp, Wrench } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Markdown } from "@/components/markdown";
+import { ImagensMensagem } from "@/components/assistente/imagens";
 import { cn } from "@/components/ui";
-import type { Mensagem } from "@/lib/assistente";
+import { urlAnexo, type Mensagem } from "@/lib/assistente";
 
 /** Mensagem na tela: a do contrato mais o que só existe enquanto a resposta chega. */
 export type MensagemTela = Mensagem & {
+  /** Object URLs das imagens da pergunta ainda não confirmada pelo servidor (revogados pela página). */
+  previas?: string[];
   gerando?: boolean;
   /** Rótulo da ferramenta em execução ("Consultando vagas…"). */
   atividade?: string | null;
@@ -30,18 +33,23 @@ function BotaoAcao({ rotulo, ativo, onClick, children, disabled }: { rotulo: str
   );
 }
 
-export function BolhaUsuario({ m }: { m: MensagemTela }) {
+export function BolhaUsuario({ m, onAbrirImagem }: { m: MensagemTela; onAbrirImagem: (src: string) => void }) {
+  // Enquanto o servidor não devolve os anexos (`mensagem_usuario`), mostra as prévias locais.
+  const fontes = m.anexos?.length ? m.anexos.map((a) => urlAnexo(a.id)) : (m.previas ?? []);
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-cyan-50 px-4 py-2.5 text-sm leading-6 text-navy-900">{m.conteudo}</div>
+    <div className="grid justify-items-end gap-2">
+      <ImagensMensagem fontes={fontes} onAbrir={onAbrirImagem} />
+      {m.conteudo ? <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-cyan-50 px-4 py-2.5 text-sm leading-6 text-navy-900">{m.conteudo}</div> : null}
     </div>
   );
 }
 
-export function RespostaAssistente({ m, ultima, bloqueado, onRegenerar, onFeedback }: {
+export function RespostaAssistente({ m, ultima, bloqueado, somenteLeitura, onRegenerar, onFeedback }: {
   m: MensagemTela;
   ultima: boolean;
   bloqueado: boolean;
+  /** Conversa de outro colega: sem regenerar nem avaliar (copiar continua). */
+  somenteLeitura?: boolean;
   onRegenerar: () => void;
   onFeedback: (valor: 1 | -1) => void;
 }) {
@@ -97,8 +105,8 @@ export function RespostaAssistente({ m, ultima, bloqueado, onRegenerar, onFeedba
         {!m.gerando && (m.conteudo || m.estado !== "completa") ? (
           <div className="-ml-1.5 flex items-center gap-0.5">
             {m.conteudo ? <BotaoAcao rotulo={copiado ? "Copiado" : "Copiar resposta"} onClick={() => void copiar()}>{copiado ? <Check size={15} /> : <Copy size={15} />}</BotaoAcao> : null}
-            {ultima ? <BotaoAcao rotulo="Gerar a resposta de novo" disabled={bloqueado} onClick={onRegenerar}><RefreshCw size={15} /></BotaoAcao> : null}
-            {!idProvisorio(m.id) && m.conteudo ? (
+            {ultima && !somenteLeitura ? <BotaoAcao rotulo="Gerar a resposta de novo" disabled={bloqueado} onClick={onRegenerar}><RefreshCw size={15} /></BotaoAcao> : null}
+            {!somenteLeitura && !idProvisorio(m.id) && m.conteudo ? (
               <>
                 <BotaoAcao rotulo="Boa resposta" ativo={m.feedback === 1} onClick={() => onFeedback(1)}><ThumbsUp size={15} /></BotaoAcao>
                 <BotaoAcao rotulo="Resposta ruim" ativo={m.feedback === -1} onClick={() => onFeedback(-1)}><ThumbsDown size={15} /></BotaoAcao>

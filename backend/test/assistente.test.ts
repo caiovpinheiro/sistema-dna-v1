@@ -292,3 +292,88 @@ test("administração: validação das integrações, consumo por colaborador e 
   assert.ok(!JSON.stringify(status.json).includes(SEGREDO));
   assert.ok(!JSON.stringify((await chamar(admin, "GET", "/api/v1/configuracoes/assistente")).json).includes(SEGREDO));
 });
+
+// ---------------------------------------------------------------- imagens e conversas compartilhadas
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+test("imagens: vão ao worker só na pergunta atual, ficam guardadas e só o dono (ou quem lê a compartilhada) as vê", async () => {
+  modo = "texto";
+  const conversa = (await chamar(ana.cookie, "POST", "/api/v1/assistente/conversas", {})).json.data;
+  const r = await chamar(ana.cookie, "POST", `/api/v1/assistente/conversas/${conversa.id}/mensagens`, { conteudo: "", cliente_id: randomUUID(), imagens: [{ mime: "image/png", dados: PNG }] });
+  assert.equal(r.status, 200, r.texto);
+  const ev = eventos(r.texto);
+  const anexos = ev.find((e) => e.evento === "mensagem_usuario")!.dados.anexos;
+  assert.equal(anexos.length, 1);
+  const ultima = recebidos.at(-1)!.corpo.historico.at(-1);
+  assert.deepEqual(ultima.imagens, [{ mime: "image/png", base64: PNG }]);
+  assert.equal(ultima.conteudo, "Analise a imagem anexada.");
+  // A próxima pergunta não reenvia a imagem; leva só a nota.
+  await enviar(ana.cookie, conversa.id, "E agora?");
+  const hist = recebidos.at(-1)!.corpo.historico;
+  assert.ok(!hist.some((h: any) => h.imagens), "imagem antiga não é reenviada");
+  assert.match(hist[0].conteudo, /\[imagem anexada anteriormente\]/);
+  // Download: dona sim; outra pessoa não (conversa privada).
+  const dono = await fetch(`${base}/api/v1/assistente/anexos/${anexos[0].id}`, { headers: { cookie: ana.cookie } });
+  assert.equal(dono.status, 200);
+  assert.equal(dono.headers.get("content-type"), "image/png");
+  assert.equal(Buffer.from(await dono.arrayBuffer()).toString("base64"), PNG);
+  assert.equal((await fetch(`${base}/api/v1/assistente/anexos/${anexos[0].id}`, { headers: { cookie: bia.cookie } })).status, 404);
+  // Arquivo que não é a imagem declarada é recusado.
+  const falsa = await chamar(ana.cookie, "POST", `/api/v1/assistente/conversas/${conversa.id}/mensagens`, { conteudo: "x", cliente_id: randomUUID(), imagens: [{ mime: "image/png", dados: Buffer.from("isto não é png").toString("base64") }] });
+  assert.equal(falsa.status, 422);
+});
+
+test("compartilhar: colegas leem (somente leitura), copiam para continuar; deixar de compartilhar some para eles", async () => {
+  modo = "texto";
+  const conversa = (await chamar(ana.cookie, "POST", "/api/v1/assistente/conversas", {})).json.data;
+  await chamar(ana.cookie, "POST", `/api/v1/assistente/conversas/${conversa.id}/mensagens`, { conteudo: "Veja esta tela", cliente_id: randomUUID(), imagens: [{ mime: "image/png", dados: PNG }] });
+  assert.ok(!(await chamar(bia.cookie, "GET", "/api/v1/assistente/compartilhadas")).json.data.itens.some((c: any) => c.id === conversa.id));
+  const compartilhar = await chamar(ana.cookie, "PATCH", `/api/v1/assistente/conversas/${conversa.id}`, { compartilhada: true });
+  assert.equal(compartilhar.json.data.compartilhada, true);
+  // Bia não consegue compartilhar/renomear a conversa da Ana.
+  assert.equal((await chamar(bia.cookie, "PATCH", `/api/v1/assistente/conversas/${conversa.id}`, { compartilhada: false })).status, 404);
+
+  const lista = (await chamar(bia.cookie, "GET", "/api/v1/assistente/compartilhadas")).json.data.itens;
+  const item = lista.find((c: any) => c.id === conversa.id);
+  assert.equal(item.dono.nome, "Ana");
+  const leitura = (await chamar(bia.cookie, "GET", `/api/v1/assistente/conversas/${conversa.id}/mensagens`)).json.data;
+  assert.deepEqual([leitura.conversa.sou_dono, leitura.conversa.compartilhada, leitura.conversa.dono.nome], [false, true, "Ana"]);
+  const idImagem = leitura.itens[0].anexos[0].id;
+  assert.equal((await fetch(`${base}/api/v1/assistente/anexos/${idImagem}`, { headers: { cookie: bia.cookie } })).status, 200, "imagem da compartilhada");
+  // Somente leitura: enviar, regenerar e feedback continuam do dono.
+  assert.equal((await enviar(bia.cookie, conversa.id, "posso?")).status, 404);
+  assert.equal((await chamar(bia.cookie, "POST", `/api/v1/assistente/conversas/${conversa.id}/regenerar`, { cliente_id: randomUUID() })).status, 404);
+  assert.equal((await chamar(bia.cookie, "POST", `/api/v1/assistente/mensagens/${leitura.itens[1].id}/feedback`, { valor: 1 })).status, 404);
+
+  // Cópia: conversa nova da Bia, com as mensagens e a imagem, que ela pode continuar.
+  const copia = (await chamar(bia.cookie, "POST", `/api/v1/assistente/conversas/${conversa.id}/copiar`)).json.data;
+  assert.match(copia.titulo, /^Cópia de /);
+  const minhas = (await chamar(bia.cookie, "GET", `/api/v1/assistente/conversas/${copia.id}/mensagens`)).json.data;
+  assert.equal(minhas.conversa.sou_dono, true);
+  assert.equal(minhas.itens.length, leitura.itens.length);
+  assert.equal(minhas.itens[0].anexos.length, 1);
+  assert.equal((await enviar(bia.cookie, copia.id, "Continuando")).status, 200);
+
+  // Parou de compartilhar: some da lista e a leitura volta a ser 404.
+  await chamar(ana.cookie, "PATCH", `/api/v1/assistente/conversas/${conversa.id}`, { compartilhada: false });
+  assert.ok(!(await chamar(bia.cookie, "GET", "/api/v1/assistente/compartilhadas")).json.data.itens.some((c: any) => c.id === conversa.id));
+  assert.equal((await chamar(bia.cookie, "GET", `/api/v1/assistente/conversas/${conversa.id}/mensagens`)).status, 404);
+  assert.equal((await fetch(`${base}/api/v1/assistente/anexos/${idImagem}`, { headers: { cookie: bia.cookie } })).status, 404);
+});
+
+test("sem integração interna na aba: usa sozinho o MCP em que o colaborador está vinculado; sem nenhum, avisa", async () => {
+  modo = "texto";
+  await amb.db.query("DELETE FROM dna_work.ai_integracao WHERE tipo = 'interno'");
+  const conversa = (await chamar(ana.cookie, "POST", "/api/v1/assistente/conversas", {})).json.data;
+  const r = await enviar(ana.cookie, conversa.id, "Quais vagas temos?");
+  assert.equal(r.status, 200, r.texto);
+  const integ = recebidos.at(-1)!.corpo.integracoes;
+  assert.equal(integ.length, 1);
+  assert.equal(integ[0].prefixo, "dna");
+  assert.equal(integ[0].autenticacao.tipo, "bearer");
+  assert.equal(recebidos.at(-1)!.statusToken, 200, "token do próprio usuário aceito pelo MCP");
+  // Bia não está vinculada a nenhuma integração MCP: recebe o aviso claro.
+  const conversaBia = (await chamar(bia.cookie, "POST", "/api/v1/assistente/conversas", {})).json.data;
+  const rb = await enviar(bia.cookie, conversaBia.id, "Quais vagas temos?");
+  assert.ok(eventos(rb.texto).some((e) => e.evento === "aviso" && /Nenhuma fonte de dados/.test(e.dados.mensagem)));
+});

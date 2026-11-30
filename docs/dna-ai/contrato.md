@@ -109,3 +109,24 @@ Erros antes do stream saem em JSON normal (`429 LIMITE_EXCEDIDO`, `402 ORCAMENTO
 | GET | `/api/v1/configuracoes/assistente/status` | flag, worker (`/ready`), integrações (último erro), erros recentes |
 
 Nenhuma resposta traz segredo: tokens ficam no ambiente (`DNA_AI_MCP_*` no worker) ou são emitidos por requisição.
+
+## 4. Imagens e conversas compartilhadas (2026-11-30)
+
+**Imagens (colar com Ctrl+V, anexar ou arrastar):**
+- `POST /api/v1/assistente/conversas/:id/mensagens` aceita `{ conteudo, cliente_id, imagens?: [{ mime, dados }] }`:
+  - `mime` ∈ `image/png`, `image/jpeg`, `image/webp`, `image/gif`;
+  - `dados` em base64, sem o prefixo `data:`;
+  - até **4** imagens, cada uma com até **4 MB** depois de decodificada;
+  - `conteudo` pode ser vazio quando houver imagem.
+- `Mensagem` ganha `anexos: [{ id, mime, tamanho }]`. O evento SSE `mensagem_usuario` também traz `anexos`.
+- `GET /api/v1/assistente/anexos/:id` devolve a imagem (binário com o `content-type` dela). Só o dono da conversa ou, se ela estiver compartilhada, quem tem a página `assistente`.
+- `GET /api/v1/assistente/estado` ganha `anexos: { max_imagens: 4, max_mb: 4, tipos: [...] }`.
+- Para o worker: item do `historico` ganha `imagens?: [{ mime, base64 }]`. Só a pergunta mais recente leva as imagens; nas anteriores fica a nota `[imagem anexada anteriormente]`.
+
+**Conversas compartilhadas (por conversa; nascem privadas):**
+- Item de conversa ganha `compartilhada: boolean`.
+- `PATCH /api/v1/assistente/conversas/:id` aceita `{ titulo?, compartilhada? }`. Só o dono.
+- `GET /api/v1/assistente/compartilhadas?antes=&limite=` → `{ itens: [{ id, titulo, atualizado_em, dono: { nome } }], proximo }`. São as conversas compartilhadas por **outros** colegas.
+- `GET /api/v1/assistente/conversas/:id/mensagens` também funciona para uma conversa compartilhada (leitura) e passa a devolver `conversa: { id, titulo, compartilhada, sou_dono, dono: { nome } }` junto com `itens` e `proximo`.
+- **Só leitura** para quem não é dono: enviar, regenerar, renomear, apagar e feedback ficam com o dono (os outros recebem 404 ou 403).
+- `POST /api/v1/assistente/conversas/:id/copiar` → `{ id, titulo, atualizado_em }`: cria uma cópia da conversa (mensagens e anexos) para quem pediu continuar.

@@ -6,7 +6,7 @@ export type PedidoWorker = {
   usuario: { id: string; primeiro_nome: string };
   modelo: string;
   instrucoes: string;
-  historico: Array<{ papel: "user" | "assistant"; conteudo: string }>;
+  historico: Array<{ papel: "user" | "assistant"; conteudo: string; imagens?: Array<{ mime: string; base64: string }> }>;
   limites: { max_tokens_saida: number; max_chamadas_ferramentas: number; max_rodadas: number; timeout_geracao_ms: number; timeout_ferramenta_ms: number };
   integracoes: Array<{
     id: string; nome: string; prefixo: string; url: string;

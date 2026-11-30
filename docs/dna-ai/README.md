@@ -31,6 +31,31 @@ Garantias de segurança:
 - O resultado das ferramentas e da base de conhecimento é tratado como dado, nunca como instrução. Essa é uma regra fixa do worker que a instrução institucional não substitui.
 - Ao modelo vai o primeiro nome do usuário e o que as ferramentas devolvem. Os dados sensíveis já saem mascarados pelas próprias ferramentas MCP (CPF, documentos e afins nunca saem).
 
+## Fontes de dados sem configuração extra
+
+Se a aba *Assistente IA* não tiver uma integração interna cadastrada, o assistente usa **automaticamente** o MCP interno nas integrações em que o colaborador está vinculado (*Integrações MCP*), com o token do próprio colaborador.
+- Sem nenhum vínculo, a conversa mostra o aviso "Nenhuma fonte de dados está liberada para você…", em vez de o modelo responder que não consegue consultar.
+- Para o assistente consultar vagas, candidatos, a base e o CRM, basta o colaborador estar vinculado à integração e as ferramentas estarem ligadas nela.
+
+## Imagens na conversa
+
+Dá para colar com Ctrl+V, anexar ou arrastar imagens (PNG, JPEG, WebP ou GIF).
+- **Limites:** até 4 imagens por pergunta, com até 4 MB cada.
+- **Validação:** o servidor confere o tipo real do arquivo (assinatura), não só o que o navegador declara.
+- **Guarda:** as imagens ficam no banco (`dna_work.ai_anexo`) e somem com a conversa.
+- **Envio ao modelo:** só a pergunta atual leva as imagens. As anteriores viram a nota "[imagem anexada anteriormente]", para não pagar de novo.
+- **Modelo:** precisa aceitar imagem (visão). Se o modelo configurado não aceitar, troque na aba.
+
+## Conversas compartilhadas
+
+Toda conversa nasce **privada**. O dono pode marcar "Compartilhar com a equipe":
+- ela aparece em "Compartilhadas com a equipe" para quem tem a página DNA AI;
+- é **somente leitura** para os outros;
+- quem quiser continuar cria uma **cópia própria**, que nasce privada e zera o consumo (já contado na original);
+- deixar de compartilhar tira o acesso na hora, inclusive às imagens.
+
+Atenção: compartilhar expõe tudo o que está na conversa, inclusive dados que o dono consultou com as permissões dele. A tela avisa antes.
+
 ## Atendimento no CRM Bwipo (responder candidatos)
 
 O assistente lê os atendimentos de WhatsApp do CRM pelas ferramentas MCP `crm_meu_usuario`, `crm_meus_atendimentos` e `crm_conversa_candidato`.

@@ -49,3 +49,13 @@ export async function usuarioVinculado(db: Pool, usuarioId: string, slug: string
   ).catch(() => ({ rows: [] as unknown[] }));
   return rows.length > 0;
 }
+
+/** Integrações MCP ativas em que o usuário está vinculado (usadas quando a aba Assistente IA não define a interna). */
+export async function integracoesDoUsuario(db: Pool, usuarioId: string): Promise<Array<{ id: string; slug: string; nome: string }>> {
+  const { rows } = await db.query(
+    `SELECT i.id::text AS id, i.slug, i.nome FROM dna_work.mcp_integracao i JOIN dna_work.mcp_integracao_usuario v ON v.id_integracao = i.id
+     WHERE i.ativa = true AND v.id_usuario::text = $1 ORDER BY i.criado_em LIMIT 3`,
+    [usuarioId],
+  ).catch(() => ({ rows: [] as Array<{ id: string; slug: string; nome: string }> }));
+  return rows;
+}

@@ -1,7 +1,9 @@
 /**
  * DNA AI no navegador: tipos e chamadas de /api/v1/assistente/* (contrato em docs/dna-ai/contrato.md, seção 2).
  * As rotas JSON usam `api()`; envio e "regenerar" respondem SSE num POST, lido com `lerSse`.
+ * Imagens e conversas compartilhadas: seção 4 do contrato.
  */
+import type { LimitesAnexos } from "./anexos";
 import { ApiError } from "./api";
 import { dadosJson, lerSse, type EventoSse } from "./sse";
 
@@ -13,10 +15,21 @@ export type EstadoAssistente = {
   modelo?: string;
   sugestoes?: string[];
   uso?: { mensagens_hoje: number; limite_diario: number | null };
+  /** Limites de imagem por mensagem; ausente = padrão do contrato (`LIMITES_PADRAO` em lib/anexos.ts). */
+  anexos?: Partial<LimitesAnexos>;
 };
 
-export type Conversa = { id: string; titulo: string | null; atualizado_em: string };
+export type Conversa = { id: string; titulo: string | null; atualizado_em: string; compartilhada?: boolean };
 export type PaginaConversas = { itens: Conversa[]; proximo: string | null };
+
+/** Conversa que outro colega compartilhou com a equipe (`GET /compartilhadas`). */
+export type ConversaCompartilhada = { id: string; titulo: string | null; atualizado_em: string; dono: { nome: string } };
+export type PaginaCompartilhadas = { itens: ConversaCompartilhada[]; proximo: string | null };
+
+/** Cabeçalho da conversa que vem junto das mensagens: diz se quem abriu é o dono (senão, só leitura). */
+export type InfoConversa = { id: string; titulo: string | null; compartilhada: boolean; sou_dono: boolean; dono: { nome: string } };
+
+export type Anexo = { id: string; mime: string; tamanho: number };
 
 export type FerramentaUsada = { nome: string; integracao?: string | null; estado: string; rotulo?: string };
 export type EstadoMensagem = "completa" | "interrompida" | "erro";
@@ -29,8 +42,13 @@ export type Mensagem = {
   ferramentas: FerramentaUsada[];
   feedback: 1 | -1 | 0;
   criado_em: string;
+  /** Imagens da pergunta (só mensagens do usuário). */
+  anexos?: Anexo[];
 };
-export type PaginaMensagens = { itens: Mensagem[]; proximo: string | null };
+export type PaginaMensagens = { itens: Mensagem[]; proximo: string | null; conversa?: InfoConversa };
+
+/** Endereço da imagem anexada; o cookie da sessão vai junto (mesma origem), então serve direto no `<img>`. */
+export const urlAnexo = (id: string) => `${BASE_ASSISTENTE}/anexos/${encodeURIComponent(id)}`;
 
 export const SUGESTOES_PADRAO = [
   "Quais vagas temos disponíveis?",
@@ -42,7 +60,7 @@ export const SUGESTOES_PADRAO = [
 ];
 
 export type EventoChat =
-  | { tipo: "mensagem_usuario"; id: string; conteudo: string; criado_em: string }
+  | { tipo: "mensagem_usuario"; id: string; conteudo: string; criado_em: string; anexos: Anexo[] }
   | { tipo: "inicio"; id_mensagem: string; modelo?: string }
   | { tipo: "texto"; delta: string }
   | { tipo: "ferramenta"; nome: string; integracao?: string | null; estado: string; rotulo?: string }
@@ -52,13 +70,24 @@ export type EventoChat =
 
 const texto = (v: unknown) => (typeof v === "string" ? v : "");
 
+/** Lista de anexos de um evento ou mensagem; itens sem `id` são descartados. */
+export function anexosDe(v: unknown): Anexo[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((a) => {
+    if (!a || typeof a !== "object") return [];
+    const d = a as Record<string, unknown>;
+    if (typeof d.id !== "string" || !d.id) return [];
+    return [{ id: d.id, mime: texto(d.mime), tamanho: typeof d.tamanho === "number" ? d.tamanho : 0 }];
+  });
+}
+
 /** Converte um evento SSE cru no evento do chat; desconhecido ou malformado vira null (ignorado). */
 export function interpretarEventoChat(e: EventoSse): EventoChat | null {
   const d = dadosJson<Record<string, unknown>>(e);
   if (!d) return null;
   switch (e.evento) {
     case "mensagem_usuario":
-      return { tipo: "mensagem_usuario", id: texto(d.id), conteudo: texto(d.conteudo), criado_em: texto(d.criado_em) };
+      return { tipo: "mensagem_usuario", id: texto(d.id), conteudo: texto(d.conteudo), criado_em: texto(d.criado_em), anexos: anexosDe(d.anexos) };
     case "inicio":
       return { tipo: "inicio", id_mensagem: texto(d.id_mensagem), modelo: texto(d.modelo) || undefined };
     case "texto":
