@@ -48,7 +48,7 @@ Nome estável (nunca renomeado) · descrição em português dizendo quando e co
 | `listar_categorias_conhecimento` | conhecimento | (nenhuma; permissões por artigo) | puro | (sem parâmetros) |
 | `crm_meu_usuario` | crm | (nenhuma; vínculo com o atendente do CRM) | serviço externo, 120/h | (sem parâmetros) |
 | `crm_meus_atendimentos` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | status, busca, limite |
-| `crm_conversa_candidato` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | busca, id_conversa, limite_mensagens |
+| `crm_conversa_candidato` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | busca, negocio (link do Bwipo ou número), id_conversa, limite_mensagens |
 
 "Serviço externo" = Google/CEP, JEV, OpenAI ou CRM: `openWorldHint: true`, teto por usuário por hora (além do limite geral por minuto) e auditoria própria.
 

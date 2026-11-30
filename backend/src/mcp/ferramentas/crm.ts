@@ -115,16 +115,19 @@ export const crmConversaCandidato = definir({
     "Traz as últimas mensagens da conversa de WhatsApp de um candidato que VOCÊ atende no CRM Bwipo (administrador: qualquer atendimento), " +
     "em ordem cronológica, com quem falou (candidato, atendente, automação, nota interna) e se a janela de resposta do WhatsApp está aberta. " +
     "Use para 'me ajude a responder um candidato': leia a conversa, consulte a base de conhecimento (buscar_conhecimento) e sugira a resposta. " +
-    "Informe `busca` (nome ou telefone) e, se houver mais de uma conversa, repita com o `id_conversa` escolhido.",
+    "Informe `negocio` quando o usuário colar um link do Bwipo (ex.: https://dnawork.bwipo.com/pipeline?...&deal=86915) ou disser o número do negócio; " +
+    "senão, `busca` (nome ou telefone). Se houver mais de uma conversa, repita com o `id_conversa` escolhido.",
   modulo: "crm", paginas: [], consumo: "servico_externo", limitePorHora: 120,
   finalidade: "Ler a conversa de um atendimento próprio para sugerir a resposta.",
   entrada: z.object({
-    busca: z.string().trim().min(2).max(80).describe("Nome ou telefone do candidato."),
+    busca: z.string().trim().min(2).max(80).optional().describe("Nome ou telefone do candidato."),
+    negocio: z.string().trim().min(1).max(300).optional().describe("Link do negócio no Bwipo (com deal=NÚMERO) ou o número do negócio."),
     id_conversa: z.string().trim().regex(/^[A-Za-z0-9_-]{6,64}$/).optional().describe("Conversa escolhida quando a busca encontrar mais de uma."),
     limite_mensagens: z.number().int().min(5).max(50).default(30),
-  }).strict(),
+  }).strict().refine((e) => Boolean(e.busca || e.negocio), { message: "Informe busca (nome ou telefone) ou negocio (link ou número)." }),
   saida: z.object({
     encontrada: z.boolean(),
+    negocio: z.object({ numero: z.number().int(), titulo: z.string().nullable(), etapa: z.string().nullable(), funil: z.string().nullable(), contato: z.string().nullable() }).strict().nullable(),
     conversa: saidaConversa.nullable(),
     opcoes: z.array(saidaConversa),
     mensagens: z.array(z.object({
@@ -138,17 +141,28 @@ export const crmConversaCandidato = definir({
   }).strict(),
   async executar(ctx, entrada) {
     const { servico, atendenteId } = await recorte(ctx);
+    const vazio = { negocio: null, mensagens: [], mais_antigas_omitidas: false, pode_responder: null, janela_whatsapp_ate: null };
+    // Negócio pelo link/número: as conversas do CONTATO do negócio, ainda recortadas pelo atendente do colaborador.
+    let negocio: Awaited<ReturnType<typeof servico.negocioPorNumero>> = null;
+    if (entrada.negocio) {
+      const numero = Number(/deal=(\d{1,12})/.exec(entrada.negocio)?.[1] ?? /\b(\d{2,12})\b/.exec(entrada.negocio)?.[1] ?? NaN);
+      if (!Number.isFinite(numero)) return { dados: { encontrada: false, conversa: null, opcoes: [], ...vazio, aviso: "Não reconheci o número do negócio. Envie o link do Bwipo com deal=NÚMERO ou só o número." } };
+      negocio = await servico.negocioPorNumero(numero);
+      if (!negocio) return { dados: { encontrada: false, conversa: null, opcoes: [], ...vazio, aviso: `Nenhum negócio #${numero} no CRM.` } };
+    }
     // A busca é SEMPRE dentro das conversas do atendente: é isso que impede ler a conversa de outro colaborador.
-    const { itens } = await servico.conversas({ atendenteId, status: "todas", busca: entrada.busca, limite: 10 });
-    const escolhida = entrada.id_conversa ? itens.find((c) => c.id === entrada.id_conversa) : itens.length === 1 ? itens[0] : undefined;
-    const vazio = { mensagens: [], mais_antigas_omitidas: false, pode_responder: null, janela_whatsapp_ate: null };
+    const { itens: encontrados } = await servico.conversas({ atendenteId, status: "todas", busca: negocio ? undefined : entrada.busca, contatoId: negocio?.contatoId, limite: 10 });
+    const itens = [...encontrados].sort((a, b) => String(b.lastMessageAt ?? "").localeCompare(String(a.lastMessageAt ?? "")));
+    // Pelo negócio, a conversa mais recente do contato é lida e as demais ficam como opções.
+    const escolhida = entrada.id_conversa ? itens.find((c) => c.id === entrada.id_conversa) : itens.length === 1 || (negocio && itens.length) ? itens[0] : undefined;
+    const negocioSaida = negocio && itens.length ? { numero: negocio.numero, titulo: limpar(negocio.titulo, 120), etapa: limpar(negocio.etapa, 80), funil: limpar(negocio.funil, 80), contato: limpar(negocio.contato, 120) } : null;
     if (!escolhida) {
       return {
         dados: {
           encontrada: false, conversa: null, opcoes: itens.map(conversaResumo), ...vazio,
           aviso: itens.length
             ? "Mais de uma conversa (ou o id informado não está entre os seus atendimentos). Escolha uma das opções e repita com id_conversa."
-            : "Nenhuma conversa sua no CRM com esse nome ou telefone.",
+            : negocio ? `O negócio #${negocio.numero} não tem conversa atribuída a você no CRM.` : "Nenhuma conversa sua no CRM com esse nome ou telefone.",
         },
       };
     }
@@ -166,7 +180,7 @@ export const crmConversaCandidato = definir({
       });
     return {
       dados: {
-        encontrada: true, conversa: conversaResumo(escolhida), opcoes: [], mensagens,
+        encontrada: true, negocio: negocioSaida, conversa: conversaResumo(escolhida), opcoes: itens.filter((c) => c.id !== escolhida.id).map(conversaResumo), mensagens,
         mais_antigas_omitidas: Boolean(r.hasMore),
         pode_responder: typeof r.canReply === "boolean" ? r.canReply : null,
         janela_whatsapp_ate: r.session?.active ? dataHora(r.session.expiresAt) : null,

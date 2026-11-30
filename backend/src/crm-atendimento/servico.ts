@@ -22,6 +22,11 @@ type ConversaCrm = {
 };
 type ListaConversas = { items?: ConversaCrm[]; hasMore?: boolean; nextCursor?: string | null };
 type MensagemCrm = { id?: string; content?: string | null; createdAt?: string; direction?: string; messageType?: string; senderName?: string | null; authorType?: string };
+type NegocioCrm = {
+  id?: string; number?: number; title?: string | null; status?: string | null; contactId?: string | null;
+  contact?: { name?: string | null } | null; stage?: { name?: string | null; pipeline?: { name?: string | null } | null } | null;
+};
+export type Negocio = { id: string; numero: number; titulo: string | null; status: string | null; contatoId: string; contato: string | null; etapa: string | null; funil: string | null };
 type Mensagens = { messages?: MensagemCrm[]; hasMore?: boolean; canReply?: boolean; session?: { active?: boolean; expiresAt?: string | null } | null };
 
 /** Minúsculas, sem acento e com espaços simples. */
@@ -138,15 +143,27 @@ export class CrmAtendimentoService {
   }
 
   /** Conversas do atendente (ou de todos, para o administrador sem filtro). */
-  async conversas(filtro: { atendenteId: string | null; status: "abertas" | "todas"; busca?: string; limite: number }) {
+  async conversas(filtro: { atendenteId: string | null; status: "abertas" | "todas"; busca?: string; contatoId?: string; limite: number }) {
     const params = new URLSearchParams({ perPage: String(filtro.limite) });
     if (filtro.atendenteId) params.set("assignedToId", filtro.atendenteId);
     if (filtro.status === "abertas") params.set("status", "OPEN");
     if (filtro.busca) params.set("search", filtro.busca);
+    if (filtro.contatoId) params.set("contactId", filtro.contatoId);
     const lista = await this.req<ListaConversas>(`/api/conversations?${params}`);
     // Defesa extra: mesmo que o CRM ignore o filtro, nada de outro atendente sai daqui.
     const itens = (lista.items ?? []).filter((c) => !filtro.atendenteId || c.assignedToId === filtro.atendenteId || c.assignedTo?.id === filtro.atendenteId);
     return { itens, temMais: Boolean(lista.hasMore) };
+  }
+
+  /** Negócio pelo NÚMERO exato (o mesmo do link do Bwipo: .../pipeline?...&deal=86915). */
+  async negocioPorNumero(numero: number): Promise<Negocio | null> {
+    const lista = await this.req<{ items?: NegocioCrm[] }>(`/api/deals?search=${numero}&perPage=10`);
+    const d = (lista.items ?? []).find((item) => Number(item.number) === numero);
+    if (!d?.id || !d.contactId) return null;
+    return {
+      id: d.id, numero, titulo: d.title ?? null, status: d.status ?? null, contatoId: d.contactId,
+      contato: d.contact?.name ?? null, etapa: d.stage?.name ?? null, funil: d.stage?.pipeline?.name ?? null,
+    };
   }
 
   async mensagens(conversaId: string, limite: number): Promise<Mensagens> {

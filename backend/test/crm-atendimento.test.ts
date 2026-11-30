@@ -52,8 +52,19 @@ before(async () => {
         hasMore: false, canReply: true, session: { active: true, expiresAt: "2026-12-01T09:03:00.000Z" }, conversaPedida: msgs[1],
       });
     }
+    if (url.pathname === "/api/deals") {
+      const negocios = [
+        { id: "d-maria", number: 86915, title: "Maria Souza", status: "OPEN", contactId: "ct-conv-maria", contact: { name: "Maria Souza" }, stage: { name: "Atendimento", pipeline: { name: "Candidatos" } } },
+        { id: "d-paula", number: 77001, title: "Paula Rocha", status: "OPEN", contactId: "ct-conv-paula", contact: { name: "Paula Rocha" }, stage: { name: "Seletivo", pipeline: { name: "Candidatos" } } },
+        { id: "d-outro", number: 869150, title: "Outro", status: "OPEN", contactId: "ct-x", contact: { name: "Outro" }, stage: null },
+      ];
+      const busca = url.searchParams.get("search") ?? "";
+      return json(200, { items: negocios.filter((d) => String(d.number).includes(busca)) });
+    }
     if (url.pathname === "/api/conversations") {
       let itens = CONVERSAS;
+      const contato = url.searchParams.get("contactId");
+      if (contato) itens = itens.filter((c) => c.contact.id === contato);
       const atendente = url.searchParams.get("assignedToId");
       if (atendente && !ignorarFiltro) itens = itens.filter((c) => c.assignedToId === atendente);
       if (url.searchParams.get("status") === "OPEN") itens = itens.filter((c) => c.status === "OPEN");
@@ -180,4 +191,25 @@ test("Acessos: o administrador promove e rebaixa; ninguém tira o próprio admin
   const protegido = lista.find((u: any) => u.protegido);
   assert.ok(protegido, "o admin do ambiente aparece marcado como protegido");
   assert.equal((await patch(admin, protegido.id, { admin: false })).statusCode, 409);
+});
+
+test("pelo link do Bwipo (deal=NÚMERO): acha o negócio exato e lê a conversa do contato, só se for do atendente", async () => {
+  const link = "https://dnawork.bwipo.com/pipeline?sort=interaction_oldest&pipeline=2&deal=86915";
+  const r = await chamar(tEdu, "crm_conversa_candidato", { negocio: link });
+  assert.equal(r.status, 200, r.corpo);
+  assert.equal(r.dados.encontrada, true);
+  assert.deepEqual(r.dados.negocio, { numero: 86915, titulo: "Maria Souza", etapa: "Atendimento", funil: "Candidatos", contato: "Maria Souza" });
+  assert.equal(r.dados.conversa.contato, "Maria Souza");
+  assert.ok(r.dados.mensagens.length > 0);
+  // Só o número também funciona.
+  assert.equal((await chamar(tEdu, "crm_conversa_candidato", { negocio: "86915" })).dados.encontrada, true);
+  // Negócio de outro atendente (Paula, do Diogo): não lê nem revela os dados do negócio.
+  const alheio = await chamar(tEdu, "crm_conversa_candidato", { negocio: "https://dnawork.bwipo.com/pipeline?deal=77001" });
+  assert.deepEqual([alheio.dados.encontrada, alheio.dados.negocio, alheio.dados.mensagens.length], [false, null, 0]);
+  assert.match(alheio.dados.aviso, /não tem conversa atribuída a você/);
+  // Número inexistente e entrada sem número.
+  assert.match((await chamar(tEdu, "crm_conversa_candidato", { negocio: "deal=123456" })).dados.aviso, /Nenhum negócio #123456/);
+  assert.match((await chamar(tEdu, "crm_conversa_candidato", { negocio: "link sem número" })).dados.aviso, /Não reconheci o número/);
+  // Sem busca nem negócio: argumentos inválidos.
+  assert.equal((await chamar(tEdu, "crm_conversa_candidato", {})).falhou, true);
 });
