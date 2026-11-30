@@ -123,6 +123,15 @@ const envSchema = z.object({
   // Quanto tempo um nonce fica registrado (s). Nunca menos que 2x a janela do HMAC (senão abriria brecha de replay).
   MCP_NONCE_TTL_S: z.coerce.number().int().min(0).max(3600).default(0),
   MCP_RATE_USUARIO_POR_MIN: z.coerce.number().int().min(1).max(10_000).default(120),
+  // DNA AI (assistente nativo do painel). Desligado por padrão: com 0, nenhuma rota do assistente atende e o menu some.
+  DNA_AI_ENABLED: z.string().optional().transform((value) => value === "1" || value === "true"),
+  // Endereço PRIVADO do dna-ai-worker (ex.: http://dnaworkia_dna-ai-worker:3100) e segredo compartilhado (32+ caracteres).
+  DNA_AI_WORKER_URL: z.string().optional().default(""),
+  DNA_AI_WORKER_SECRET: z.string().optional().default(""),
+  // Modelo do assistente quando a aba não define um. Vazio = usa o mesmo LUNA_MODEL da análise de currículos (economia).
+  DNA_AI_MODELO_PADRAO: z.string().optional().default(""),
+  // Tempo máximo de uma resposta (ms), do pedido ao fim do stream.
+  DNA_AI_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(300_000).default(150_000),
 });
 
 export type AppConfig = z.infer<typeof envSchema> & {

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Shell } from "@/components/shell";
 import { api } from "@/lib/api";
+import { AssistentePage } from "@/pages/AssistentePage";
 import { CandidatoDetailPage } from "@/pages/CandidatoDetailPage";
 import { CandidatoFormPage } from "@/pages/CandidatoFormPage";
 import { CandidatosPage } from "@/pages/CandidatosPage";
@@ -48,12 +49,12 @@ function Toast({ message, error }: { message: string; error?: boolean }) {
 
 function Protected() {
   const [toast, setToast] = useState<{ message: string; error?: boolean }>({ message: "" });
-  const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ email: string; admin: boolean; paginas: string[] }>("/api/v1/auth/me"), retry: false });
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ email: string; admin: boolean; paginas: string[]; recursos?: { dna_ai?: boolean } }>("/api/v1/auth/me"), retry: false });
   if (me.isLoading) return <div className="grid min-h-screen place-items-center text-sm text-slate-500">Carregando sessão…</div>;
   if (me.isError) return <Navigate to="/login" replace />;
   return (
     <>
-      <Shell email={me.data?.data.email ?? ""} admin={me.data?.data.admin === true} paginas={me.data?.data.paginas ?? []} notify={(message, error) => { setToast({ message, error }); setTimeout(() => setToast({ message: "" }), 3200); }} />
+      <Shell email={me.data?.data.email ?? ""} admin={me.data?.data.admin === true} paginas={me.data?.data.paginas ?? []} recursos={{ dnaAi: me.data?.data.recursos?.dna_ai === true }} notify={(message, error) => { setToast({ message, error }); setTimeout(() => setToast({ message: "" }), 3200); }} />
       <Toast message={toast.message} error={toast.error} />
     </>
   );
@@ -111,6 +112,7 @@ export function App() {
             <Route path="/emails" element={<EmailsPage />} />
             <Route path="/disparador/crm" element={<DisparadorCrmPage />} />
             <Route path="/configuracoes" element={<ConfiguracoesPage />} />
+            <Route path="/assistente" element={<AssistentePage />} />
             <Route path="/metricas" element={<MetricasPage />} />
             <Route path="/instituicoes" element={<ConsultarInstituicoesPage />} />
             <Route path="/instituicoes/nova" element={<CadastrarInstituicaoPage />} />

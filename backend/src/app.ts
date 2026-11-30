@@ -56,6 +56,7 @@ import { criarAcessoLms } from "./lib/lms-acesso.js";
 import { z } from "zod";
 import { iniciarMcp } from "./mcp/index.js";
 import { registrarAdminMcp } from "./mcp/admin.js";
+import { registrarAssistente } from "./assistente/index.js";
 import { ConhecimentoService } from "./conhecimento/conhecimento.service.js";
 import { registrarAdminConhecimento } from "./conhecimento/admin.js";
 import { criarRegistroPadrao } from "./mcp/ferramentas/index.js";
@@ -220,6 +221,8 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   });
   // Gestão administrativa do MCP (aba Integrações MCP): só administrador (prefixo /configuracoes), funciona também com o MCP desligado.
   registrarAdminMcp(app, { db: context.db, config: context.config, acesso: services.acesso, registro: mcpRuntime?.registro ?? criarRegistroPadrao(), runtime: mcpRuntime });
+  // DNA AI (assistente nativo): rotas do usuário e da administração. Com DNA_AI_ENABLED desligado, as do usuário respondem 404.
+  registrarAssistente(app, { db: context.db, config: context.config });
   app.withTypeProvider<ZodTypeProvider>().post("/api/v1/candidatos/:id/acesso-lms", {
     schema: {
       tags: ["candidatos"],

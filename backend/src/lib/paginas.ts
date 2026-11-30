@@ -26,6 +26,8 @@ export const PAGINAS = [
   // Cria deals e dispara WhatsApp pelo CRM: liberada só por quem administra os acessos.
   { id: "disparador-crm", nome: "Disparador pelo CRM", grupo: "Geral" },
   { id: "documentos", nome: "Documentos pendentes", grupo: "Geral" },
+  // Assistente DNA AI (/assistente): quem tem esta página pode conversar com o assistente.
+  { id: "assistente", nome: "DNA AI", grupo: "Geral" },
 ] as const;
 
 export const IDS_PAGINA = new Set<string>(PAGINAS.map((pagina) => pagina.id));
@@ -58,6 +60,7 @@ const REGRAS_API: Array<[string, string[]]> = [
   ["/api/v1/disparo-crm", ["disparador-crm"]],
   ["/api/v1/instituicoes/nova", ["instituicoes-nova"]],
   ["/api/v1/instituicoes", ["instituicoes", "instituicoes-nova"]],
+  ["/api/v1/assistente", ["assistente"]],
 ];
 
 export function paginasDaApi(path: string): string[] {

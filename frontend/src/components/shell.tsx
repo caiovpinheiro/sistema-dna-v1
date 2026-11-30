@@ -1,4 +1,4 @@
-import { BarChart3, Briefcase, Building2, ChevronDown, ExternalLink, FileSignature, FileWarning, GraduationCap, Handshake, Layers, LayoutDashboard, ListChecks, LogOut, Mail, Menu, Moon, Percent, Receipt, Search, Send, Settings, Sun, Users, Wallet, X } from "lucide-react";
+import { BarChart3, Briefcase, Building2, ChevronDown, ExternalLink, FileSignature, FileWarning, GraduationCap, Handshake, Layers, LayoutDashboard, ListChecks, LogOut, Mail, Menu, Moon, Percent, Receipt, Search, Send, Settings, Sparkles, Sun, Users, Wallet, X } from "lucide-react";
 import { useEffect, useState, type ComponentType } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { registrarPagina } from "../lib/voltar";
@@ -90,6 +90,7 @@ const CAMINHOS: Array<[string, string]> = [
   ["/emails", "emails"],
   ["/disparador/crm", "disparador-crm"],
   ["/documentos-pendentes", "documentos"],
+  ["/assistente", "assistente"],
 ];
 
 export function paginaDoCaminho(pathname: string) {
@@ -143,6 +144,7 @@ function tituloDaRota(pathname: string) {
   if (pathname === "/") return "Painel";
   const rotas: Array<[string, string]> = [
     ["/configuracoes", "Configurações"],
+    ["/assistente", "DNA AI"],
     ["/metricas", "Métricas"],
     ["/emails", "E-mails"],
     ["/disparador", "Disparador"],
@@ -165,7 +167,8 @@ function tituloDaRota(pathname: string) {
   return rotas.find(([prefixo]) => pathname.startsWith(prefixo))?.[1] ?? "Interno";
 }
 
-export function Shell({ email, admin, paginas, notify }: { email: string; admin: boolean; paginas: string[]; notify: (message: string, error?: boolean) => void }) {
+/** `recursos.dnaAi`: vem de `/auth/me` (`recursos.dna_ai`); ausente conta como desligado. */
+export function Shell({ email, admin, paginas, recursos, notify }: { email: string; admin: boolean; paginas: string[]; recursos?: { dnaAi: boolean }; notify: (message: string, error?: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [hover, setHover] = useState(false);
   const [escuro, setEscuro] = useState(() => localStorage.getItem("dnawork-tema") !== "claro");
@@ -203,8 +206,15 @@ export function Shell({ email, admin, paginas, notify }: { email: string; admin:
 
   const permitido = (id: string) => admin || paginas.includes(id);
   const triagem = <SideGroup label="Triagem" icon={Search} active={triagemActive} expanded={expanded} links={triagemLinks.filter((link) => permitido(link.id))} onNavigate={() => setOpen(false)} />;
+  // DNA AI: só com o recurso ligado no servidor e a página "assistente" (administrador: sempre).
+  const dnaAi = recursos?.dnaAi === true && permitido("assistente");
   const nav = (
     <nav className="grid gap-1">
+      {dnaAi ? (
+        <NavLink to="/assistente" onClick={() => setOpen(false)} title="DNA AI" className={linkClass}>
+          <Sparkles size={18} className="shrink-0" /> {label("DNA AI")}
+        </NavLink>
+      ) : null}
       {!permitido("painel") ? triagem : null}
       {items.filter((item) => permitido(item.id)).map((item, indice) => (
         <div key={item.to} className="contents">
@@ -306,7 +316,8 @@ export function Shell({ email, admin, paginas, notify }: { email: string; admin:
             {escuro ? <Sun size={18} /> : <Moon size={18} />}
           </button>
         </header>
-        <main className="min-h-0 w-full flex-1 overflow-y-auto p-4 md:p-6">
+        {/* O DNA AI ocupa a área inteira (chat com rolagem própria); as demais páginas têm margem e rolagem da página. */}
+        <main className={cn("min-h-0 w-full flex-1", pathname.startsWith("/assistente") ? "overflow-hidden" : "overflow-y-auto p-4 md:p-6")}>
           {pathname.startsWith("/configuracoes") && !admin ? <p className="text-sm text-slate-300">Somente o administrador configura os acessos.</p> : pathname.startsWith("/metricas") && !admin ? <p className="text-sm text-slate-300">Somente o administrador vê as métricas.</p> : paginaDoCaminho(pathname) && !permitido(paginaDoCaminho(pathname)!) ? <p className="text-sm text-slate-300">Você não tem acesso a esta página.</p> : <Outlet />}
         </main>
       </div>
