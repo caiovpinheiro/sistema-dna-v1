@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, RefreshCw, Save, Trash2, Users } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CampoFiltro, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -256,6 +257,7 @@ const ROTULO_AUT: Record<Autenticacao, string> = {
 
 function Integracoes() {
   const client = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const lista = useQuery({
     queryKey: [CHAVE, "integracoes"],
     queryFn: async () => {
@@ -273,6 +275,7 @@ function Integracoes() {
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {modalConfirmacao}
       <Card className="overflow-hidden p-0">
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
           <p className="text-xs font-semibold text-slate-500">Integrações usadas pelo assistente</p>
@@ -298,7 +301,7 @@ function Integracoes() {
               <span className="flex shrink-0 gap-1">
                 <Button type="button" variant="ghost" className="h-8 px-2" aria-label={`Editar ${i.nome}`} title="Editar" onClick={() => { setAviso(""); setEditando(i); }}><Pencil size={14} /></Button>
                 <Button type="button" variant="ghost" className="h-8 px-2 text-rose-600" aria-label={`Remover ${i.nome}`} title="Remover" disabled={apagar.isPending}
-                  onClick={() => { if (window.confirm(`Remover a integração “${i.nome}”? O assistente deixa de usar as ferramentas dela na próxima mensagem.`)) apagar.mutate(i.id); }}><Trash2 size={14} /></Button>
+                  onClick={async () => { if (await confirmar({ titulo: "Remover integração?", mensagem: `“${i.nome}”: o assistente deixa de usar as ferramentas dela na próxima mensagem.`, confirmar: "Remover" })) apagar.mutate(i.id); }}><Trash2 size={14} /></Button>
               </span>
             </li>
           ))}

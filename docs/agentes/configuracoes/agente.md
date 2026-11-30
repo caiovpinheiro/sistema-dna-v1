@@ -1,6 +1,6 @@
 # Agente — Configurações
 
-> Última revisão: 2026-11-30 (Acessos: marcar/desmarcar administrador; Assistente IA: vínculo com o CRM); DNA AI: aba Assistente IA e página "DNA AI" no catálogo
+> Última revisão: 2026-11-30 (Assistente IA: remover integração confirma em modal da página); 2026-11-30 (Acessos: marcar/desmarcar administrador; Assistente IA: vínculo com o CRM); DNA AI: aba Assistente IA e página "DNA AI" no catálogo
 
 ## Para que serve
 

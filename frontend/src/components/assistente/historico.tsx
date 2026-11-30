@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { Check, MessageSquare, Pencil, SquarePen, Trash2, Users, X } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta } from "@/components/pagina";
 import { Button, Skeleton, cn } from "@/components/ui";
 import { api, type Envelope } from "@/lib/api";
@@ -95,6 +96,7 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
   const client = useQueryClient();
   const [editando, setEditando] = useState<{ id: string; valor: string } | null>(null);
   const [aviso, setAviso] = useState("");
+  const [confirmar, modalConfirmacao] = useConfirmacao();
 
   const renomear = useMutation({
     mutationFn: (input: { id: string; titulo: string }) => api<Conversa>(`${BASE_ASSISTENTE}/conversas/${input.id}`, { method: "PATCH", body: JSON.stringify({ titulo: input.titulo }) }),
@@ -121,6 +123,7 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {modalConfirmacao}
       <div className="p-3">
         <Button type="button" variant="secondary" className="w-full justify-start" onClick={onNova}><SquarePen size={16} /> Nova conversa</Button>
       </div>
@@ -166,7 +169,7 @@ export function Historico({ conversas, carregando, erro, temMais, carregandoMais
                       <button type="button" aria-label={`Renomear “${tituloDe(c)}”`} title="Renomear" onClick={() => setEditando({ id: c.id, valor: c.titulo ?? "" })}
                         className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-slate-200 hover:text-navy-900"><Pencil size={13} /></button>
                       <button type="button" aria-label={`Apagar “${tituloDe(c)}”`} title="Apagar" disabled={apagar.isPending}
-                        onClick={() => { if (window.confirm(`Apagar a conversa “${tituloDe(c)}”? Isso não pode ser desfeito.`)) apagar.mutate(c.id); }}
+                        onClick={async () => { if (await confirmar({ titulo: "Apagar conversa?", mensagem: `“${tituloDe(c)}” será apagada com as mensagens e imagens. Isso não pode ser desfeito.`, confirmar: "Apagar" })) apagar.mutate(c.id); }}
                         className="grid h-7 w-7 place-items-center rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 size={13} /></button>
                     </span>
                   </li>
