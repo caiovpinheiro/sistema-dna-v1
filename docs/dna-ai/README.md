@@ -68,11 +68,12 @@ O DNA AI usa as ferramentas MCP que já existiam: `buscar_conhecimento`, `consul
 ## Implantação no EasyPanel (ambiente de teste primeiro)
 
 1. **Migration:** é só aditiva (`prisma/migrations/20261130120000_dna_ai`). Ela roda no deploy normal do monólito (`prisma migrate deploy`).
-2. **Serviço novo `dna-ai-worker`:**
-   - **Fonte:** GitHub, repositório `caiovpinheiro/sistema-dna-v1`, branch escolhida, caminho de build `/dna-ai-worker` (Dockerfile).
+2. **Serviço novo `dna-ai-worker`** (deploy pelo GitHub Actions, igual ao monólito):
+   - **Fonte:** Imagem Docker `ghcr.io/caiovpinheiro/sistema-dna-v1-dna-ai-worker:latest`, com usuário e token do GHCR (leitura de pacotes), como o monólito.
    - **Porta:** 3100. **Sem domínio público**: só a rede interna.
    - **Variáveis:** `DNA_AI_WORKER_SECRET`, `OPENAI_API_KEY` e `OPENAI_API_URL`.
    - **Réplicas:** uma só. O cache anti-replay é por processo.
+   - **Deploy automático:** copie a URL do webhook de deploy do serviço no EasyPanel para o segredo `WEBHOOK_DEPLOY_DNA_AI_WORKER` do GitHub (Settings › Secrets and variables › Actions). O workflow `.github/workflows/deploy-dna-ai-worker.yml` roda a cada push na `main` que mexa em `dna-ai-worker/` (ou manualmente): testa, publica a imagem e chama o webhook. A primeira imagem só existe depois do primeiro push na `main` (ou de uma execução manual do workflow).
 3. **Variáveis no `sistema-dna`:** `DNA_AI_WORKER_URL`, `DNA_AI_WORKER_SECRET` e, por último, `DNA_AI_ENABLED=1`.
 4. **Configurações › Assistente IA:**
    - Revise o modelo, as instruções, os limites, o orçamento e os preços por 1M de tokens (para estimar o custo).
