@@ -86,6 +86,7 @@ const mesAtual = () => {
 const SECOES = [
   { id: "configuracao", rotulo: "Configuração" },
   { id: "integracoes", rotulo: "Integrações" },
+  { id: "crm", rotulo: "Vínculo com o CRM" },
   { id: "consumo", rotulo: "Consumo" },
   { id: "status", rotulo: "Status" },
 ] as const;
@@ -101,7 +102,7 @@ export function ConfiguracoesAssistente() {
         </span>
       </Alerta>
       <FiltroChips rotulo="Área do Assistente IA" opcoes={SECOES.map((s) => ({ id: s.id, rotulo: s.rotulo }))} valor={secao} onChange={setSecao} />
-      {secao === "configuracao" ? <Configuracao /> : secao === "integracoes" ? <Integracoes /> : secao === "consumo" ? <ConsumoMes /> : <StatusAssistente />}
+      {secao === "configuracao" ? <Configuracao /> : secao === "integracoes" ? <Integracoes /> : secao === "crm" ? <VinculoCrm /> : secao === "consumo" ? <ConsumoMes /> : <StatusAssistente />}
     </div>
   );
 }
@@ -576,5 +577,90 @@ function StatusAssistente() {
         </>
       ) : null}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ vínculo com o CRM
+
+type VinculosCrm = {
+  crm_disponivel: boolean;
+  atendentes: Array<{ id: string; nome: string }>;
+  usuarios: Array<{
+    id: string; nome: string; email: string; ativo: boolean;
+    vinculo: { crm_usuario_id: string; crm_nome: string | null; origem: "auto" | "manual" } | null;
+    sugestao: { crm_usuario_id: string; crm_nome: string } | null;
+    ambiguo: boolean;
+  }>;
+};
+
+function VinculoCrm() {
+  const client = useQueryClient();
+  const vinculos = useQuery({ queryKey: [CHAVE, "crm-vinculos"], queryFn: () => api<VinculosCrm>(`${BASE}/crm-vinculos`) });
+  const [aviso, setAviso] = useState("");
+  const salvar = useMutation({
+    mutationFn: (input: { id: string; crm_usuario_id: string | null }) =>
+      api(`${BASE}/crm-vinculos/${input.id}`, { method: "PUT", body: JSON.stringify({ crm_usuario_id: input.crm_usuario_id }) }),
+    onSuccess: async () => { setAviso("Vínculo salvo."); await client.invalidateQueries({ queryKey: [CHAVE, "crm-vinculos"] }); },
+  });
+  if (vinculos.isLoading) return <Carregando />;
+  if (vinculos.error) return <Alerta>{vinculos.error instanceof ApiError ? vinculos.error.message : "Não foi possível carregar os vínculos."}</Alerta>;
+  const dados = vinculos.data?.data;
+  if (!dados) return null;
+  return (
+    <Secao
+      titulo="Vínculo com o CRM"
+      texto="As ferramentas de atendimento (crm_meus_atendimentos e crm_conversa_candidato) só mostram as conversas do atendente vinculado a cada colaborador. O vínculo é automático pelo nome quando há um único atendente correspondente; aqui você confirma ou corrige. Sem vínculo, o colaborador não vê conversas (o administrador vê todas)."
+      acoes={<Button type="button" variant="secondary" onClick={() => void vinculos.refetch()}><RefreshCw size={16} /> Atualizar</Button>}
+    >
+      {!dados.crm_disponivel ? <Alerta>Não foi possível consultar o CRM agora (confira CRM_DNA_API_URL e CRM_DNA_API_TOKEN no servidor).</Alerta> : null}
+      {aviso ? <Alerta tom="info">{aviso}</Alerta> : null}
+      {salvar.error ? <Alerta>{salvar.error instanceof ApiError ? salvar.error.message : "Não foi possível salvar."}</Alerta> : null}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+              <th className="py-2 pr-3 font-semibold">Colaborador</th>
+              <th className="py-2 pr-3 font-semibold">Atendente no CRM</th>
+              <th className="py-2 font-semibold">Situação</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dados.usuarios.map((u) => {
+              const atual = u.vinculo?.crm_usuario_id ?? "";
+              return (
+                <tr key={u.id} className={cn("border-b border-slate-100 align-middle", !u.ativo && "opacity-60")}>
+                  <td className="py-2 pr-3">
+                    <div className="font-medium text-navy-900">{u.nome}</div>
+                    <div className="text-xs text-slate-500">{u.email}</div>
+                  </td>
+                  <td className="py-2 pr-3">
+                    <Select
+                      aria-label={`Atendente do CRM de ${u.nome}`}
+                      value={atual}
+                      disabled={salvar.isPending || !dados.crm_disponivel}
+                      onChange={(event) => { setAviso(""); salvar.mutate({ id: u.id, crm_usuario_id: event.target.value || null }); }}
+                    >
+                      <option value="">— sem vínculo —</option>
+                      {dados.atendentes.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}
+                    </Select>
+                  </td>
+                  <td className="py-2 text-xs">
+                    {u.vinculo ? (
+                      <Badge value={u.vinculo.origem === "manual" ? "ativa" : "estagio"}>{u.vinculo.origem === "manual" ? "Definido pelo administrador" : "Automático pelo nome"}</Badge>
+                    ) : u.sugestao ? (
+                      <span className="text-slate-600">Será vinculado a <b>{u.sugestao.crm_nome}</b> no primeiro uso</span>
+                    ) : u.ambiguo ? (
+                      <span className="text-amber-700">Nome ambíguo: escolha o atendente</span>
+                    ) : (
+                      <span className="text-slate-500">Sem correspondência no CRM</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Secao>
   );
 }

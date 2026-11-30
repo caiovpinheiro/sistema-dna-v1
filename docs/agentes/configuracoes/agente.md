@@ -1,6 +1,6 @@
 # Agente — Configurações
 
-> Última revisão: 2026-11-30 (DNA AI: aba Assistente IA e página "DNA AI" no catálogo)
+> Última revisão: 2026-11-30 (Acessos: marcar/desmarcar administrador; Assistente IA: vínculo com o CRM); DNA AI: aba Assistente IA e página "DNA AI" no catálogo
 
 ## Para que serve
 
@@ -66,6 +66,8 @@ Variável usada: `ADMIN_EMAIL` (o administrador do ambiente). Nenhum serviço ex
 - **Disparador Infojobs** (`disparador`, grupo Geral): é o item externo "Infojobs" do grupo "Disparador" do menu (`DISPARADOR_URL` em `shell.tsx`, abre em nova aba). A caixa só mostra ou esconde o item do menu; não protege nenhuma rota da API nem o endereço externo, que tem acesso próprio. Quando a página entrou no catálogo (2026-11-13), a migration `20261113170000_pagina_disparador` liberou para todos os usuários que já tinham login, porque até ali o item aparecia para todos. Usuário novo só vê se a caixa for marcada.
 - Mensagens de sucesso: "Usuário criado.", "Acesso salvo.", "Usuário apagado."; após criar, o novo usuário fica selecionado.
 
+- **Administrador pela tela (Acessos)**: a seção "Perfil" do usuário tem a caixa "Administrador". `PATCH /api/v1/configuracoes/usuarios/:id` aceita `admin` (`AcessoService.salvar`). Regras: o administrador do ambiente (`ADMIN_EMAIL`, marcado `protegido` na listagem) não pode ser rebaixado; ninguém tira o próprio admin (409 `PROPRIO_ADMIN`); administrador usa todas as páginas e as páginas marcadas ficam guardadas para se voltar a ser usuário comum; para apagar um administrador é preciso rebaixá-lo antes.
+
 ## Cuidados ao mudar
 
 - O catálogo de páginas vem do backend (`PAGINAS` em `lib/paginas.ts`); os grupos da tela são o campo `grupo`. Página nova precisa estar também em `REGRAS_API` (backend) e `CAMINHOS` do `shell.tsx` (frontend), senão marcar a caixa não protege nada. Exceção: link externo do menu (como `disparador`) só precisa do `permitido("<id>")` em volta do item no `shell.tsx`.
@@ -128,3 +130,7 @@ API (`backend/src/assistente/index.ts`, prefixo `/api/v1/configuracoes/assistent
 Dados: `dna_work.ai_config` (linha única), `dna_work.ai_integracao`, `dna_work.ai_mensagem`, `dna_work.ai_execucao_ferramenta` (migration `20261130120000_dna_ai`). Cuidados: não colocar senha, token ou dado pessoal nas instruções; mudança de configuração vale na próxima mensagem; a variável `DNA_AI_MCP_*` precisa existir no worker com o mesmo nome. Testes: `backend/test/assistente.test.ts`; a tela não tem teste automatizado.
 
 O Markdown seguro (`lib/markdown.ts`/`components/markdown.tsx`) usado pela pré-visualização da Base de conhecimento passou a entender tabelas GFM (`| a | b |` + `|---|---|`) e ganhou a opção `linksInternos`, usada só pelo chat do DNA AI; a base de conhecimento continua aceitando só links http(s) e mailto.
+
+### Vínculo com o CRM (dentro da aba Assistente IA)
+
+Área "Vínculo com o CRM": cada colaborador com o atendente do CRM Bwipo vinculado (`dna_work.crm_usuario_vinculo`). O vínculo é automático pelo nome (único) no primeiro uso das ferramentas de atendimento; o administrador confirma ou corrige pelo seletor (`GET/PUT /api/v1/configuracoes/assistente/crm-vinculos`, `backend/src/crm-atendimento/servico.ts`). As ferramentas MCP `crm_meus_atendimentos` e `crm_conversa_candidato` só mostram conversas do atendente vinculado (docs/mcp/ferramentas.md, seção do CRM).

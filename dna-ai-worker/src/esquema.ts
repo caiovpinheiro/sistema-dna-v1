@@ -29,6 +29,11 @@ export const corpoSchema = z.object({
   historico: z.array(z.object({
     papel: z.enum(["user", "assistant"]),
     conteudo: z.string().max(200_000),
+    // Imagens da pergunta (só a mais recente costuma trazer). Base64 puro, sem o prefixo data:.
+    imagens: z.array(z.object({
+      mime: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+      base64: z.string().min(8).max(6_000_000).regex(/^[A-Za-z0-9+/]+={0,2}$/),
+    })).max(4).optional(),
   })).min(1).max(500),
   limites: z.object({
     max_tokens_saida: z.number().int().min(16).max(128_000).default(2000),

@@ -86,7 +86,16 @@ export async function responder(ctx: Contexto): Promise<MotivoFim> {
 
     const ofertadas = lim.max_chamadas_ferramentas > 0 ? ferramentas : [];
     const instrucoes = montarInstrucoes(corpo, indisponiveis);
-    let input: unknown[] = corpo.historico.map((m) => ({ role: m.papel, content: m.conteudo }));
+    // Pergunta com imagem vira conteúdo multimodal (input_text + input_image); o resto segue como texto simples.
+    let input: unknown[] = corpo.historico.map((m) => (m.imagens?.length && m.papel === "user"
+      ? {
+        role: m.papel,
+        content: [
+          { type: "input_text", text: m.conteudo },
+          ...m.imagens.map((img) => ({ type: "input_image", image_url: `data:${img.mime};base64,${img.base64}`, detail: "auto" })),
+        ],
+      }
+      : { role: m.papel, content: m.conteudo }));
     let forcarResposta: MotivoFim | null = null;
 
     // 2) Rodadas.

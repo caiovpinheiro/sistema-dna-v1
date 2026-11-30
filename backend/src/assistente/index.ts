@@ -2,10 +2,12 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import type { Pool } from "pg";
 import { z } from "zod";
+import { AppError } from "../lib/errors.js";
 import type { AppConfig } from "../config.js";
 import {
   apagarIntegracao, atualizarIntegracao, configSchema, criarIntegracao, integracaoSchema, lerConfig, listarIntegracoes, salvarConfig,
 } from "./config.js";
+import type { CrmAtendimentoService } from "../crm-atendimento/servico.js";
 import { AssistenteService } from "./servico.js";
 import { estadoWorker } from "./worker.js";
 
@@ -18,7 +20,7 @@ const pagina = z.object({ antes: z.string().datetime({ offset: true }).optional(
  * conferem aqui o usuário real e a flag DNA_AI_ENABLED. As de /api/v1/configuracoes/assistente/* são só do administrador
  * (hook global do prefixo /configuracoes) e funcionam com o assistente desligado, para configurar antes de ligar.
  */
-export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; config: AppConfig }) {
+export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; config: AppConfig; crm?: CrmAtendimentoService }) {
   const svc = new AssistenteService({ db: deps.db, config: deps.config, log: app.log, mcp: () => app.mcp });
   const api = app.withTypeProvider<ZodTypeProvider>();
   const usuario = async (request: FastifyRequest) => {
@@ -40,9 +42,32 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
     const u = await usuario(request);
     return ok(await svc.criarConversa(u.id, request.body?.titulo));
   });
-  api.patch(`${base}/conversas/:id`, { schema: { params: id, body: z.object({ titulo: z.string().trim().min(1).max(200) }) } }, async (request) => {
+  // Renomear e compartilhar com a equipe: só o dono.
+  api.patch(`${base}/conversas/:id`, {
+    schema: { params: id, body: z.object({ titulo: z.string().trim().min(1).max(200).optional(), compartilhada: z.boolean().optional() }) },
+  }, async (request) => {
     const u = await usuario(request);
-    return ok(await svc.renomear(u.id, request.params.id, request.body.titulo));
+    return ok(await svc.atualizar(u.id, request.params.id, request.body));
+  });
+  // Conversas compartilhadas por outros colegas (somente leitura) e cópia para continuar.
+  api.get(`${base}/compartilhadas`, { schema: { querystring: pagina } }, async (request) => {
+    const u = await usuario(request);
+    return ok(await svc.listarCompartilhadas(u.id, request.query.antes, request.query.limite ?? 30));
+  });
+  api.post(`${base}/conversas/:id/copiar`, { schema: { params: id } }, async (request) => {
+    const u = await usuario(request);
+    return ok(await svc.copiar(u.id, request.params.id));
+  });
+  // Imagem anexada (dono da conversa ou conversa compartilhada).
+  api.get(`${base}/anexos/:id`, { schema: { params: id } }, async (request, reply) => {
+    const u = await usuario(request);
+    const anexo = await svc.anexo(u.id, request.params.id);
+    return reply
+      .header("content-type", anexo.mime)
+      .header("cache-control", "private, max-age=3600")
+      .header("content-disposition", "inline")
+      .header("x-content-type-options", "nosniff")
+      .send(anexo.dados);
   });
   api.delete(`${base}/conversas/:id`, { schema: { params: id } }, async (request) => {
     const u = await usuario(request);
@@ -55,10 +80,19 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
 
   // Geração em SSE: erros antes de abrir o stream saem em JSON (limites, orçamento, worker fora); depois, como eventos.
   api.post(`${base}/conversas/:id/mensagens`, {
-    schema: { params: id, body: z.object({ conteudo: z.string().trim().min(1).max(12_000), cliente_id: z.string().uuid() }) },
+    // Até 4 imagens de 4 MB em base64 (~22 MB) cabem no limite desta rota.
+    bodyLimit: 24 * 1024 * 1024,
+    schema: {
+      params: id,
+      body: z.object({
+        conteudo: z.string().trim().max(12_000).default(""),
+        cliente_id: z.string().uuid(),
+        imagens: z.array(z.object({ mime: z.string().max(30), dados: z.string().min(8).max(6_000_000) })).max(4).optional(),
+      }),
+    },
   }, async (request, reply) => {
     const u = await usuario(request);
-    await svc.gerar(u, request.params.id, { modo: "nova", conteudo: request.body.conteudo, clienteId: request.body.cliente_id }, reply.raw, () => reply.hijack());
+    await svc.gerar(u, request.params.id, { modo: "nova", conteudo: request.body.conteudo, clienteId: request.body.cliente_id, imagens: request.body.imagens }, reply.raw, () => reply.hijack());
   });
   api.post(`${base}/conversas/:id/regenerar`, { schema: { params: id, body: z.object({ cliente_id: z.string().uuid() }) } }, async (request, reply) => {
     const u = await usuario(request);
@@ -98,6 +132,18 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
       integracoes: integracoes.map((i) => ({ id: i.id, nome: i.nome, tipo: i.tipo, ativa: i.ativa, ultimo_erro: i.ultimo_erro, ultimo_erro_em: i.ultimo_erro_em })),
       erros,
     });
+  });
+
+  // Vínculo colaborador ↔ atendente do CRM (as ferramentas de atendimento só mostram as conversas do atendente vinculado).
+  api.get(`${adm}/crm-vinculos`, async () => {
+    if (!deps.crm) return ok({ crm_disponivel: false, atendentes: [], usuarios: [] });
+    return ok(await deps.crm.painelVinculos());
+  });
+  api.put(`${adm}/crm-vinculos/:id`, {
+    schema: { params: z.object({ id: z.string().uuid() }), body: z.object({ crm_usuario_id: z.string().trim().min(1).max(64).nullable() }) },
+  }, async (request) => {
+    if (!deps.crm) throw new AppError(503, "CRM_INDISPONIVEL", "Integração com o CRM não configurada.");
+    return ok({ vinculo: await deps.crm.definirVinculo(request.params.id, request.body.crm_usuario_id) });
   });
 
   // Retenção: a cada 6 horas (sem efeito colateral se rodar em mais de uma réplica).

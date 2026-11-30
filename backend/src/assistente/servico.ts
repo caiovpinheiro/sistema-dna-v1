@@ -6,7 +6,7 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import type { McpRuntime } from "../mcp/index.js";
 import { lerConfig, listarIntegracoes, registrarErroIntegracao, SUGESTOES, uuidOuNull, type ConfigAssistente } from "./config.js";
-import { emitirTokenMcp, usuarioVinculado } from "./token-mcp.js";
+import { emitirTokenMcp, integracoesDoUsuario, usuarioVinculado } from "./token-mcp.js";
 import { lerEventos, pedirResposta, WorkerIndisponivel, type PedidoWorker } from "./worker.js";
 
 const FUSO = "America/Sao_Paulo";
@@ -56,6 +56,7 @@ export class AssistenteService {
       modelo: this.modelo(cfg),
       sugestoes: SUGESTOES,
       uso: { mensagens_hoje: hoje, limite_diario: cfg.mensagens_por_dia },
+      anexos: LIMITE_IMAGENS,
     };
   }
 
@@ -67,12 +68,25 @@ export class AssistenteService {
 
   async listarConversas(usuarioId: string, antes: string | undefined, limite: number) {
     const { rows } = await this.deps.db.query(
-      `SELECT id::text AS id, titulo, atualizado_em FROM dna_work.ai_conversa
+      `SELECT id::text AS id, titulo, atualizado_em, compartilhada FROM dna_work.ai_conversa
        WHERE id_usuario = $1 AND ($2::timestamptz IS NULL OR atualizado_em < $2::timestamptz)
        ORDER BY atualizado_em DESC LIMIT $3`,
       [usuarioId, antes ?? null, limite + 1],
     );
-    const itens = rows.slice(0, limite).map((r) => ({ id: r.id, titulo: r.titulo, atualizado_em: iso(r.atualizado_em) }));
+    const itens = rows.slice(0, limite).map((r) => ({ id: r.id, titulo: r.titulo, atualizado_em: iso(r.atualizado_em), compartilhada: r.compartilhada === true }));
+    return { itens, proximo: rows.length > limite ? itens[itens.length - 1].atualizado_em : null };
+  }
+
+  /** Conversas compartilhadas por OUTROS colegas (as próprias aparecem em "minhas"). */
+  async listarCompartilhadas(usuarioId: string, antes: string | undefined, limite: number) {
+    const { rows } = await this.deps.db.query(
+      `SELECT c.id::text AS id, c.titulo, c.atualizado_em, u.nome AS dono FROM dna_work.ai_conversa c
+       JOIN dna_work.app_usuario u ON u.id = c.id_usuario
+       WHERE c.compartilhada AND c.id_usuario <> $1 AND ($2::timestamptz IS NULL OR c.atualizado_em < $2::timestamptz)
+       ORDER BY c.atualizado_em DESC LIMIT $3`,
+      [usuarioId, antes ?? null, limite + 1],
+    );
+    const itens = rows.slice(0, limite).map((r) => ({ id: r.id, titulo: r.titulo, atualizado_em: iso(r.atualizado_em), dono: { nome: r.dono } }));
     return { itens, proximo: rows.length > limite ? itens[itens.length - 1].atualizado_em : null };
   }
 
@@ -81,7 +95,7 @@ export class AssistenteService {
       "INSERT INTO dna_work.ai_conversa (id, id_usuario, titulo) VALUES ($1, $2, $3) RETURNING id::text AS id, titulo, atualizado_em",
       [randomUUID(), usuarioId, titulo?.trim() ? tituloDe(titulo) : "Nova conversa"],
     );
-    return { id: rows[0].id, titulo: rows[0].titulo, atualizado_em: iso(rows[0].atualizado_em) };
+    return { id: rows[0].id, titulo: rows[0].titulo, atualizado_em: iso(rows[0].atualizado_em), compartilhada: false };
   }
 
   private async conversaDoUsuario(usuarioId: string, id: string) {
@@ -94,13 +108,87 @@ export class AssistenteService {
     return rows[0] as { id: string; titulo: string };
   }
 
-  async renomear(usuarioId: string, id: string, titulo: string) {
+  /** Conversa que o usuário pode LER: a própria ou uma compartilhada com a equipe. */
+  private async conversaVisivel(usuarioId: string, id: string) {
+    const conversa = uuidOuNull(id);
+    const { rows } = conversa
+      ? await this.deps.db.query(
+        `SELECT c.id::text AS id, c.titulo, c.compartilhada, c.id_usuario::text AS dono_id, u.nome AS dono FROM dna_work.ai_conversa c
+         JOIN dna_work.app_usuario u ON u.id = c.id_usuario WHERE c.id = $1 AND (c.id_usuario = $2 OR c.compartilhada)`,
+        [conversa, usuarioId],
+      )
+      : { rows: [] as Array<Record<string, unknown>> };
+    if (!rows[0]) throw new AppError(404, "CONVERSA_NAO_ENCONTRADA", "Conversa não encontrada.");
+    const r = rows[0];
+    return { id: String(r.id), titulo: String(r.titulo), compartilhada: r.compartilhada === true, sou_dono: r.dono_id === usuarioId, dono: { nome: String(r.dono) } };
+  }
+
+  /** Renomear e compartilhar: só o dono. */
+  async atualizar(usuarioId: string, id: string, dados: { titulo?: string; compartilhada?: boolean }) {
     await this.conversaDoUsuario(usuarioId, id);
     const { rows } = await this.deps.db.query(
-      "UPDATE dna_work.ai_conversa SET titulo = $3 WHERE id = $1 AND id_usuario = $2 RETURNING id::text AS id, titulo, atualizado_em",
-      [id, usuarioId, tituloDe(titulo)],
+      `UPDATE dna_work.ai_conversa SET titulo = coalesce($3, titulo),
+         compartilhada = coalesce($4, compartilhada),
+         compartilhada_em = CASE WHEN $4::boolean IS TRUE AND NOT compartilhada THEN now() WHEN $4::boolean IS FALSE THEN NULL ELSE compartilhada_em END
+       WHERE id = $1 AND id_usuario = $2 RETURNING id::text AS id, titulo, atualizado_em, compartilhada`,
+      [id, usuarioId, dados.titulo !== undefined ? tituloDe(dados.titulo) : null, dados.compartilhada ?? null],
     );
-    return { id: rows[0].id, titulo: rows[0].titulo, atualizado_em: iso(rows[0].atualizado_em) };
+    return { id: rows[0].id, titulo: rows[0].titulo, atualizado_em: iso(rows[0].atualizado_em), compartilhada: rows[0].compartilhada === true };
+  }
+
+  /** "Continuar numa cópia minha": copia mensagens e anexos de uma conversa visível para uma conversa nova do usuário. */
+  async copiar(usuarioId: string, id: string) {
+    const origem = await this.conversaVisivel(usuarioId, id);
+    const cliente = await this.deps.db.connect();
+    try {
+      await cliente.query("BEGIN");
+      const novaId = randomUUID();
+      const titulo = tituloDe(`Cópia de ${origem.titulo}`);
+      const { rows: criada } = await cliente.query(
+        "INSERT INTO dna_work.ai_conversa (id, id_usuario, titulo) VALUES ($1, $2, $3) RETURNING id::text AS id, titulo, atualizado_em",
+        [novaId, usuarioId, titulo],
+      );
+      const { rows: msgs } = await cliente.query(
+        `SELECT id::text AS id, papel, conteudo, estado, modelo, ferramentas, criado_em FROM dna_work.ai_mensagem
+         WHERE id_conversa = $1 AND estado IN ('completa', 'interrompida') ORDER BY criado_em, papel DESC`,
+        [origem.id],
+      );
+      for (const m of msgs) {
+        const nova = randomUUID();
+        // Tokens e custo ficam zerados na cópia: o consumo já foi contado na conversa original.
+        await cliente.query(
+          `INSERT INTO dna_work.ai_mensagem (id, id_conversa, id_usuario, papel, conteudo, estado, modelo, ferramentas, criado_em)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+          [nova, novaId, usuarioId, m.papel, m.conteudo, m.estado, m.modelo, JSON.stringify(m.ferramentas ?? []), m.criado_em],
+        );
+        await cliente.query(
+          `INSERT INTO dna_work.ai_anexo (id, id_mensagem, id_usuario, mime, tamanho, dados, posicao)
+           SELECT gen_random_uuid(), $2, $3, mime, tamanho, dados, posicao FROM dna_work.ai_anexo WHERE id_mensagem = $1`,
+          [m.id, nova, usuarioId],
+        );
+      }
+      await cliente.query("COMMIT");
+      return { id: criada[0].id, titulo: criada[0].titulo, atualizado_em: iso(criada[0].atualizado_em), compartilhada: false };
+    } catch (erro) {
+      await cliente.query("ROLLBACK");
+      throw erro;
+    } finally {
+      cliente.release();
+    }
+  }
+
+  /** Imagem anexada: só o dono da conversa ou, se ela estiver compartilhada, quem usa o DNA AI. */
+  async anexo(usuarioId: string, anexoId: string) {
+    const id = uuidOuNull(anexoId);
+    const { rows } = id
+      ? await this.deps.db.query(
+        `SELECT a.mime, a.dados FROM dna_work.ai_anexo a JOIN dna_work.ai_mensagem m ON m.id = a.id_mensagem
+         JOIN dna_work.ai_conversa c ON c.id = m.id_conversa WHERE a.id = $1 AND (c.id_usuario = $2 OR c.compartilhada)`,
+        [id, usuarioId],
+      )
+      : { rows: [] as Array<{ mime: string; dados: Buffer }> };
+    if (!rows[0]) throw new AppError(404, "ANEXO_NAO_ENCONTRADO", "Imagem não encontrada.");
+    return { mime: String(rows[0].mime), dados: rows[0].dados as Buffer };
   }
 
   async apagar(usuarioId: string, id: string) {
@@ -110,19 +198,30 @@ export class AssistenteService {
   }
 
   async mensagens(usuarioId: string, id: string, antes: string | undefined, limite: number) {
-    await this.conversaDoUsuario(usuarioId, id);
+    const conversa = await this.conversaVisivel(usuarioId, id);
     const { rows } = await this.deps.db.query(
       `SELECT id::text AS id, papel, conteudo, estado, ferramentas, feedback, criado_em FROM dna_work.ai_mensagem
-       WHERE id_conversa = $1 AND id_usuario = $2 AND ($3::timestamptz IS NULL OR criado_em < $3::timestamptz)
-       ORDER BY criado_em DESC, papel DESC LIMIT $4`,
-      [id, usuarioId, antes ?? null, limite + 1],
+       WHERE id_conversa = $1 AND ($2::timestamptz IS NULL OR criado_em < $2::timestamptz)
+       ORDER BY criado_em DESC, papel DESC LIMIT $3`,
+      [conversa.id, antes ?? null, limite + 1],
     );
     const pagina = rows.slice(0, limite);
+    const ids = pagina.map((r) => r.id);
+    const { rows: anexos } = ids.length
+      ? await this.deps.db.query(
+        "SELECT id::text AS id, id_mensagem::text AS id_mensagem, mime, tamanho FROM dna_work.ai_anexo WHERE id_mensagem = ANY($1::uuid[]) ORDER BY posicao",
+        [ids],
+      )
+      : { rows: [] as Array<Record<string, unknown>> };
+    const anexosDe = (idMensagem: string) => anexos.filter((a) => a.id_mensagem === idMensagem).map((a) => ({ id: String(a.id), mime: String(a.mime), tamanho: Number(a.tamanho) }));
     const itens = pagina.reverse().map((r) => ({
       id: r.id, papel: r.papel, conteudo: r.conteudo, estado: r.estado === "gerando" ? "interrompida" : r.estado,
-      ferramentas: Array.isArray(r.ferramentas) ? r.ferramentas : [], feedback: Number(r.feedback), criado_em: iso(r.criado_em),
+      ferramentas: Array.isArray(r.ferramentas) ? r.ferramentas : [],
+      // Feedback é do dono; quem só lê vê 0.
+      feedback: conversa.sou_dono ? Number(r.feedback) : 0,
+      anexos: anexosDe(r.id), criado_em: iso(r.criado_em),
     }));
-    return { itens, proximo: rows.length > limite ? itens[0].criado_em : null };
+    return { conversa, itens, proximo: rows.length > limite ? itens[0].criado_em : null };
   }
 
   async feedback(usuarioId: string, mensagemId: string, valor: number, comentario?: string) {
@@ -178,7 +277,7 @@ export class AssistenteService {
    * Gera uma resposta e a transmite ao navegador em SSE. `modo = "nova"` grava a pergunta; `"regenerar"` refaz a última resposta.
    * Erros antes do stream saem como AppError (JSON). Depois que o stream abre, tudo vira evento `erro` e a resposta é gravada.
    */
-  async gerar(usuario: UsuarioAssistente, conversaId: string, entrada: { modo: "nova"; conteudo: string; clienteId: string } | { modo: "regenerar"; clienteId: string }, saida: ServerResponse, aoAbrir: () => void) {
+  async gerar(usuario: UsuarioAssistente, conversaId: string, entrada: { modo: "nova"; conteudo: string; clienteId: string; imagens?: ImagemEntrada[] } | { modo: "regenerar"; clienteId: string }, saida: ServerResponse, aoAbrir: () => void) {
     this.exigirLigado();
     const { db, config, log } = this.deps;
     const cfg = await lerConfig(db);
@@ -193,11 +292,14 @@ export class AssistenteService {
 
     // Histórico (só desta conversa e deste usuário), compactado: últimas N mensagens, cada uma limitada.
     const { rows: anteriores } = await db.query(
-      `SELECT id::text AS id, papel, conteudo, estado FROM dna_work.ai_mensagem
-       WHERE id_conversa = $1 AND id_usuario = $2 AND estado IN ('completa', 'interrompida') ORDER BY criado_em, papel DESC`,
+      `SELECT m.id::text AS id, m.papel, m.conteudo, m.estado, (SELECT count(*)::int FROM dna_work.ai_anexo a WHERE a.id_mensagem = m.id) AS anexos
+       FROM dna_work.ai_mensagem m
+       WHERE m.id_conversa = $1 AND m.id_usuario = $2 AND m.estado IN ('completa', 'interrompida') ORDER BY m.criado_em, m.papel DESC`,
       [conversa.id, usuario.id],
     );
-    let historico = anteriores.map((m) => ({ id: m.id as string, papel: m.papel as "user" | "assistant", conteudo: String(m.conteudo) }));
+    let historico = anteriores.map((m) => ({ id: m.id as string, papel: m.papel as "user" | "assistant", conteudo: String(m.conteudo), anexos: Number(m.anexos ?? 0) }));
+    // Imagens só da pergunta mais recente vão ao modelo (as antigas viram uma nota, para não pagar de novo).
+    let imagensUltima: ImagemValida[] = [];
     let substituir: string | null = null;
     if (entrada.modo === "regenerar") {
       const ultima = historico[historico.length - 1];
@@ -205,16 +307,28 @@ export class AssistenteService {
       substituir = ultima.id;
       historico = historico.slice(0, -1);
       if (!historico.length || historico[historico.length - 1].papel !== "user") throw new AppError(409, "NADA_A_REGENERAR", "Não há pergunta para responder.");
+      const pergunta = historico[historico.length - 1];
+      if (pergunta.anexos > 0) {
+        const { rows: salvas } = await db.query("SELECT mime, dados FROM dna_work.ai_anexo WHERE id_mensagem = $1 ORDER BY posicao", [pergunta.id]);
+        imagensUltima = salvas.map((a) => ({ mime: String(a.mime), buffer: a.dados as Buffer }));
+      }
     } else {
+      imagensUltima = validarImagens(entrada.imagens);
       const conteudo = entrada.conteudo.trim();
-      if (!conteudo) throw new AppError(400, "MENSAGEM_VAZIA", "Escreva uma mensagem.");
-      historico.push({ id: "nova", papel: "user", conteudo: conteudo.slice(0, MAX_CONTEUDO) });
+      if (!conteudo && !imagensUltima.length) throw new AppError(400, "MENSAGEM_VAZIA", "Escreva uma mensagem ou anexe uma imagem.");
+      historico.push({ id: "nova", papel: "user", conteudo: conteudo.slice(0, MAX_CONTEUDO), anexos: imagensUltima.length });
     }
     const omitidas = Math.max(0, historico.length - cfg.contexto_max_mensagens);
-    const contexto = historico.slice(omitidas).map((m) => ({
-      papel: m.papel,
-      conteudo: m.conteudo.length > MAX_HISTORICO_CARACTERES ? `${m.conteudo.slice(0, MAX_HISTORICO_CARACTERES)}\n[…mensagem resumida]` : m.conteudo,
-    }));
+    const ultimaIndice = historico.length - 1;
+    const contexto: PedidoWorker["historico"] = historico.slice(omitidas).map((m, i) => {
+      const ehUltima = omitidas + i === ultimaIndice;
+      let conteudo = m.conteudo.length > MAX_HISTORICO_CARACTERES ? `${m.conteudo.slice(0, MAX_HISTORICO_CARACTERES)}\n[…mensagem resumida]` : m.conteudo;
+      if (!ehUltima && m.anexos > 0) conteudo = `${conteudo}\n[imagem anexada anteriormente]`.trim();
+      if (ehUltima && imagensUltima.length) {
+        return { papel: m.papel, conteudo: conteudo || "Analise a imagem anexada.", imagens: imagensUltima.map((img) => ({ mime: img.mime, base64: img.buffer.toString("base64") })) };
+      }
+      return { papel: m.papel, conteudo };
+    });
     if (omitidas > 0 && contexto[0]) contexto[0] = { ...contexto[0], conteudo: `[${omitidas} mensagens mais antigas desta conversa foram omitidas.]\n\n${contexto[0].conteudo}` };
 
     // Integrações: cada uma com a identidade do usuário (interna) ou com o token do ambiente do worker (remota).
@@ -241,6 +355,22 @@ export class AssistenteService {
           autenticacao: integ.autenticacao === "ambiente" && integ.variavel_ambiente ? { tipo: "ambiente", variavel: integ.variavel_ambiente } : { tipo: "nenhuma" },
         });
       }
+    }
+    if (!integracoesPedido.some((i) => i.autenticacao.tipo === "bearer") && !(await listarIntegracoes(db)).some((i) => i.tipo === "interno")) {
+      // Nada configurado na aba: usa automaticamente o MCP interno nas integrações em que o colaborador está vinculado.
+      const mcp = this.deps.mcp();
+      if (mcp) {
+        for (const vinculada of await integracoesDoUsuario(db, usuario.id)) {
+          const emitido = await emitirTokenMcp(mcp.provider, mcp.config, usuario.id, vinculada.slug, ttlToken);
+          revogacoes.push(emitido.revogar);
+          const prefixo = integracoesPedido.length ? `dna${integracoesPedido.length + 1}` : "dna";
+          nomes.set(vinculada.id, vinculada.nome);
+          integracoesPedido.push({ id: vinculada.id, nome: vinculada.nome, prefixo, url: emitido.recurso, autenticacao: { tipo: "bearer", token: emitido.token } });
+        }
+      }
+    }
+    if (!integracoesPedido.length) {
+      avisos.push("Nenhuma fonte de dados está liberada para você (vagas, candidatos, base de conhecimento, CRM). Peça ao administrador para vincular você em Configurações › Integrações MCP.");
     }
     const revogarTudo = async () => { await Promise.all(revogacoes.map((r) => r())); };
 
@@ -279,6 +409,7 @@ export class AssistenteService {
     let idPergunta: string | null = null;
     const idResposta = randomUUID();
     let titulo: string | undefined;
+    const anexosEnviados: Array<{ id: string; mime: string; tamanho: number }> = [];
     try {
       if (entrada.modo === "nova") {
         idPergunta = randomUUID();
@@ -286,7 +417,15 @@ export class AssistenteService {
           "INSERT INTO dna_work.ai_mensagem (id, id_conversa, id_usuario, papel, conteudo, estado, cliente_id) VALUES ($1, $2, $3, 'user', $4, 'completa', $5)",
           [idPergunta, conversa.id, usuario.id, historico[historico.length - 1].conteudo, clienteId],
         );
-        if (conversa.titulo === "Nova conversa") titulo = tituloDe(historico[historico.length - 1].conteudo);
+        for (const [posicao, img] of imagensUltima.entries()) {
+          const idAnexo = randomUUID();
+          await db.query(
+            "INSERT INTO dna_work.ai_anexo (id, id_mensagem, id_usuario, mime, tamanho, dados, posicao) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            [idAnexo, idPergunta, usuario.id, img.mime, img.buffer.length, img.buffer, posicao],
+          );
+          anexosEnviados.push({ id: idAnexo, mime: img.mime, tamanho: img.buffer.length });
+        }
+        if (conversa.titulo === "Nova conversa") titulo = tituloDe(historico[historico.length - 1].conteudo || "Imagem");
       } else if (substituir) {
         await db.query("DELETE FROM dna_work.ai_mensagem WHERE id = $1 AND id_usuario = $2", [substituir, usuario.id]);
       }
@@ -309,7 +448,7 @@ export class AssistenteService {
     let navegadorSaiu = false;
     saida.on("close", () => { if (!saida.writableFinished) { navegadorSaiu = true; controle.abort(); } });
 
-    if (idPergunta) enviar("mensagem_usuario", { id: idPergunta, conteudo: historico[historico.length - 1].conteudo, criado_em: new Date().toISOString() });
+    if (idPergunta) enviar("mensagem_usuario", { id: idPergunta, conteudo: historico[historico.length - 1].conteudo, anexos: anexosEnviados, criado_em: new Date().toISOString() });
     enviar("inicio", { id_mensagem: idResposta, modelo: pedido.modelo });
     for (const aviso of avisos) enviar("aviso", { mensagem: aviso });
 
@@ -454,4 +593,30 @@ export class AssistenteService {
     );
     return rowCount ?? 0;
   }
+}
+
+// ---------------------------------------------------------------- imagens anexadas
+
+export const LIMITE_IMAGENS = { max_imagens: 4, max_mb: 4, tipos: ["image/png", "image/jpeg", "image/webp", "image/gif"] };
+export type ImagemEntrada = { mime: string; dados: string };
+type ImagemValida = { mime: string; buffer: Buffer };
+
+/** Confere tipo declarado, tamanho e a assinatura real do arquivo (não confia no mime enviado pelo navegador). */
+export function validarImagens(imagens: ImagemEntrada[] | undefined): ImagemValida[] {
+  if (!imagens?.length) return [];
+  if (imagens.length > LIMITE_IMAGENS.max_imagens) throw new AppError(422, "IMAGENS_DEMAIS", `Envie no máximo ${LIMITE_IMAGENS.max_imagens} imagens por mensagem.`);
+  return imagens.map((imagem) => {
+    if (!LIMITE_IMAGENS.tipos.includes(imagem.mime)) throw new AppError(422, "IMAGEM_TIPO", "Use imagens PNG, JPEG, WebP ou GIF.");
+    const buffer = Buffer.from(imagem.dados, "base64");
+    if (!buffer.length) throw new AppError(422, "IMAGEM_INVALIDA", "Imagem vazia ou inválida.");
+    if (buffer.length > LIMITE_IMAGENS.max_mb * 1024 * 1024) throw new AppError(422, "IMAGEM_GRANDE", `Cada imagem pode ter até ${LIMITE_IMAGENS.max_mb} MB.`);
+    const cabeca = buffer.subarray(0, 12);
+    const confere =
+      (imagem.mime === "image/png" && cabeca.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])))
+      || (imagem.mime === "image/jpeg" && cabeca[0] === 0xff && cabeca[1] === 0xd8 && cabeca[2] === 0xff)
+      || (imagem.mime === "image/gif" && cabeca.subarray(0, 4).toString("ascii") === "GIF8")
+      || (imagem.mime === "image/webp" && cabeca.subarray(0, 4).toString("ascii") === "RIFF" && cabeca.subarray(8, 12).toString("ascii") === "WEBP");
+    if (!confere) throw new AppError(422, "IMAGEM_INVALIDA", "O arquivo não é uma imagem válida do tipo informado.");
+    return { mime: imagem.mime, buffer };
+  });
 }

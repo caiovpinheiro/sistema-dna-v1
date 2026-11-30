@@ -1,6 +1,6 @@
 # Ferramentas MCP (Fase 3)
 
-> Última revisão: 2026-11-26. 32 ferramentas, **todas somente leitura**. O módulo financeiro continua desativado e não tem ferramentas. Nenhuma ferramenta executa SQL livre nem devolve objeto de repository: cada resposta é uma projeção explícita e é **validada de forma estrita** contra o schema de saída (campo fora do contrato derruba a resposta).
+> Última revisão: 2026-11-30 (ferramentas de atendimento no CRM). 35 ferramentas, **todas somente leitura**. O módulo financeiro continua desativado e não tem ferramentas. Nenhuma ferramenta executa SQL livre nem devolve objeto de repository: cada resposta é uma projeção explícita e é **validada de forma estrita** contra o schema de saída (campo fora do contrato derruba a resposta).
 
 ## Como uma ferramenta chega a um usuário (todas as condições, a cada chamada)
 
@@ -46,8 +46,19 @@ Nome estável (nunca renomeado) · descrição em português dizendo quando e co
 | `buscar_conhecimento` | conhecimento | (nenhuma; permissões por artigo) | puro | texto, categoria, modulo, tags, palavras_chave, pagina, limite |
 | `consultar_documento` | conhecimento | (nenhuma; permissões por artigo) | puro | id |
 | `listar_categorias_conhecimento` | conhecimento | (nenhuma; permissões por artigo) | puro | (sem parâmetros) |
+| `crm_meu_usuario` | crm | (nenhuma; vínculo com o atendente do CRM) | serviço externo, 120/h | (sem parâmetros) |
+| `crm_meus_atendimentos` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | status, busca, limite |
+| `crm_conversa_candidato` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | busca, id_conversa, limite_mensagens |
 
 "Serviço externo" = Google/CEP, JEV, OpenAI ou CRM: `openWorldHint: true`, teto por usuário por hora (além do limite geral por minuto) e auditoria própria.
+
+## Atendimento no CRM Bwipo (módulo `crm`)
+
+- Usa a chave de integração do servidor (`CRM_DNA_API_TOKEN`), que nunca sai do monólito. Endpoints reais, só leitura: `GET /api/conversations` (com `assignedToId`, `status`, `search`) e `GET /api/conversations/:id/messages`.
+- **Recorte por atendente**: a chave da integração enxerga todas as conversas, então o monólito filtra SEMPRE pelo atendente vinculado ao colaborador (`dna_work.crm_usuario_vinculo`). Sem vínculo, o colaborador é bloqueado; o administrador sem vínculo vê todas. `crm_conversa_candidato` só procura dentro das conversas do próprio atendente, então não lê conversa de outro colaborador nem informando o id.
+- **Vínculo**: o CRM não libera `/api/users` para a chave de integração; o vínculo é automático pelo nome (o nome do atendente no CRM contido no nome do painel, sem acento/maiúsculas, e só se for único) ou manual pelo administrador em Configurações › Assistente IA › Vínculo com o CRM.
+- Telefone, e-mail e documentos nas mensagens saem mascarados; o conteúdo é dado não confiável. Só leitura: o assistente sugere a resposta, quem envia é o atendente no CRM (com o aviso da janela de 24 h do WhatsApp).
+- Ligue as três ferramentas na integração (Integrações MCP) para o DNA AI e o ChatGPT usarem.
 
 ## Campos disponibilizados e protegidos
 

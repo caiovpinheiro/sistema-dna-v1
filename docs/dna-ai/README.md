@@ -31,6 +31,39 @@ Garantias de segurança:
 - O resultado das ferramentas e da base de conhecimento é tratado como dado, nunca como instrução. Essa é uma regra fixa do worker que a instrução institucional não substitui.
 - Ao modelo vai o primeiro nome do usuário e o que as ferramentas devolvem. Os dados sensíveis já saem mascarados pelas próprias ferramentas MCP (CPF, documentos e afins nunca saem).
 
+## Fontes de dados sem configuração extra
+
+Se a aba *Assistente IA* não tiver uma integração interna cadastrada, o assistente usa **automaticamente** o MCP interno nas integrações em que o colaborador está vinculado (*Integrações MCP*), com o token do próprio colaborador.
+- Sem nenhum vínculo, a conversa mostra o aviso "Nenhuma fonte de dados está liberada para você…", em vez de o modelo responder que não consegue consultar.
+- Para o assistente consultar vagas, candidatos, a base e o CRM, basta o colaborador estar vinculado à integração e as ferramentas estarem ligadas nela.
+
+## Imagens na conversa
+
+Dá para colar com Ctrl+V, anexar ou arrastar imagens (PNG, JPEG, WebP ou GIF).
+- **Limites:** até 4 imagens por pergunta, com até 4 MB cada.
+- **Validação:** o servidor confere o tipo real do arquivo (assinatura), não só o que o navegador declara.
+- **Guarda:** as imagens ficam no banco (`dna_work.ai_anexo`) e somem com a conversa.
+- **Envio ao modelo:** só a pergunta atual leva as imagens. As anteriores viram a nota "[imagem anexada anteriormente]", para não pagar de novo.
+- **Modelo:** precisa aceitar imagem (visão). Se o modelo configurado não aceitar, troque na aba.
+
+## Conversas compartilhadas
+
+Toda conversa nasce **privada**. O dono pode marcar "Compartilhar com a equipe":
+- ela aparece em "Compartilhadas com a equipe" para quem tem a página DNA AI;
+- é **somente leitura** para os outros;
+- quem quiser continuar cria uma **cópia própria**, que nasce privada e zera o consumo (já contado na original);
+- deixar de compartilhar tira o acesso na hora, inclusive às imagens.
+
+Atenção: compartilhar expõe tudo o que está na conversa, inclusive dados que o dono consultou com as permissões dele. A tela avisa antes.
+
+## Atendimento no CRM Bwipo (responder candidatos)
+
+O assistente lê os atendimentos de WhatsApp do CRM pelas ferramentas MCP `crm_meu_usuario`, `crm_meus_atendimentos` e `crm_conversa_candidato`.
+- Usa a chave de integração que já existe no `sistema-dna` (`CRM_DNA_API_TOKEN`). Ela nunca sai do monólito.
+- **Recorte por colaborador:** cada um só vê as conversas atribuídas a ele no CRM. O vínculo colaborador ↔ atendente é automático pelo nome, e o administrador corrige em *Assistente IA › Vínculo com o CRM*. Sem vínculo, o colaborador não vê conversas; o administrador vê todas.
+- **"Ajude-me a responder um candidato":** o assistente lê a conversa, consulta a base de conhecimento e **sugere** a resposta. Quem envia é o atendente, no CRM. O assistente também avisa quando a janela de 24 h do WhatsApp fechou.
+- **Ativar:** ligue as três ferramentas na integração MCP interna (*Integrações MCP*).
+
 ## Base de conhecimento
 
 O DNA AI usa as ferramentas MCP que já existiam: `buscar_conhecimento`, `consultar_documento` e `listar_categorias_conhecimento`.
@@ -103,8 +136,6 @@ O DNA AI usa as ferramentas MCP que já existiam: `buscar_conhecimento`, `consul
 
 ## Pendências reais
 
-1. **MCP do Bwipo:** não há endpoint nem forma de autenticação do MCP do Bwipo no repositório ou no ambiente. `CRM_DNA_API_*` é a API REST de integrações, não um MCP. A integração remota está pronta e é configurável na aba, mas para ativá-la falta:
-   - **(a)** a URL do servidor MCP do Bwipo, a mesma cadastrada no plugin do ChatGPT;
-   - **(b)** o mecanismo de autenticação. Se for OAuth por usuário, como no ChatGPT, falta implementar a conexão por colaborador ("Conectar Bwipo"). **Não** usamos uma credencial administrativa compartilhada. Se o Bwipo oferecer um token de serviço com escopo de leitura aprovado pela DNA, basta definir `DNA_AI_MCP_BWIPO_TOKEN` no worker e criar a integração com autenticação "ambiente".
+1. **MCP do Bwipo (servidor MCP próprio do Bwipo):** continua sem URL nem autenticação conhecidas. Para o caso de uso de atendimento isso não bloqueia nada: o DNA AI e o ChatGPT leem as conversas pela API REST do CRM, pelas ferramentas do MCP interno (seção acima). Se no futuro quiser usar o MCP do Bwipo diretamente, a integração remota já está pronta na aba.
 2. **OpenAI real:** os testes usam servidores falsos. Falta validar no ambiente de teste com a chave real o formato aceito pela Responses API para devolver itens de raciocínio com `store: false`. O worker já tem fallback automático sem `include`.
 3. **Escala:** o worker roda com uma réplica, porque o anti-replay é em memória. Para várias réplicas, o anti-replay precisa ir para o banco do monólito.
