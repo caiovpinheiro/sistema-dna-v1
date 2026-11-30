@@ -22,7 +22,6 @@ export class Limitador {
       const sair = () => { const i = this.fila.indexOf(item); if (i >= 0) this.fila.splice(i, 1); item.entrar(false); };
       const desistir = () => sair();
       const timer = setTimeout(sair, this.esperaMs);
-      timer.unref?.();
       sinal?.addEventListener("abort", desistir, { once: true });
       this.fila.push(item);
     });
