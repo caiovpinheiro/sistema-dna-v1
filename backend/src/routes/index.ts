@@ -654,9 +654,12 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
         vencimento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         descricao: z.string().trim().min(3).max(200),
         forma: z.enum(["UNDEFINED", "BOLETO", "PIX", "CREDIT_CARD"]).default("UNDEFINED"),
+        /** Linhas do relatório que formam o valor (o portal da empresa mostra). A soma tem de bater com `valor`. */
+        itens: z.array(itemRelatorio).max(400).optional(),
       }),
     },
   }, async (request, reply) => reply.code(201).send(ok(await services.asaas.criar({
+    itens: request.body.itens?.map((item) => ({ nome: item.nome ?? null, cargo: item.cargo ?? null, modalidade: item.modalidade ?? null, inicio: item.inicio ?? null, situacao: item.situacao, valor: item.valor, unidade: item.unidade ?? null })),
     idEmpresa: request.body.id_empresa,
     valor: request.body.valor,
     vencimento: request.body.vencimento,
@@ -769,7 +772,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   });
   api.post("/api/v1/faturamento/boletos", {
     schema: { tags: ["faturamento"], body: z.object({ mes: z.string().regex(/^\d{1,2}$/), ano: z.string().regex(/^\d{4}$/) }) },
-  }, async (request) => ok(await services.asaas.boletosDoMes(request.body.mes, request.body.ano)));
+  }, async (request) => ok(await services.asaas.boletosDoMes(request.body.mes, request.body.ano, (idEmpresa) => legado.relatorioComEdicao(idEmpresa, request.body.mes, request.body.ano))));
   api.get("/api/v1/asaas/cobrancas/:id/nota", {
     schema: { tags: ["asaas"], params: z.object({ id: z.string().uuid() }) },
   }, async (request) => {

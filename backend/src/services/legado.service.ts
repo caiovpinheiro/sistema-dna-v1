@@ -427,7 +427,7 @@ export class LegadoService {
     ids: string[],
     mes: string,
     ano: string,
-    boleto: (input: { idEmpresa: string; valor: number; vencimento: string; descricao: string }) => Promise<{ url: string | null; vencimento: string }>,
+    boleto: (input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; itens?: ItemRelatorio[] }) => Promise<{ url: string | null; vencimento: string }>,
     ajuste?: { idEmpresa: string; itens: Array<{ nome: string | null; cargo: string | null; modalidade: string | null; inicio?: string | null; situacao: string; valor: number; unidade?: string | null }> } | null,
     consolidado = false,
   ) {
@@ -481,7 +481,7 @@ export class LegadoService {
       }
       try {
         const vencimento = vencimentoDia10(ano, mes);
-        const cobranca = await boleto({ idEmpresa: id, valor: relatorio.total, vencimento, descricao });
+        const cobranca = await boleto({ idEmpresa: id, valor: relatorio.total, vencimento, descricao, itens: relatorio.itens });
         if (!cobranca.url) {
           falhas.push({ empresa: relatorio.empresa, motivo: "O Asaas não devolveu o link do boleto." });
           continue;
