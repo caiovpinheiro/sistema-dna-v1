@@ -136,6 +136,7 @@ export class AsaasService {
         AND f.ano::text = $2
         AND f.status_fatura IS DISTINCT FROM 1
         AND coalesce(f.tipo_fatura, '') <> 'Subfatura'
+        AND e.status::text = '1'
         AND nullif(btrim(f.id_asaas::text), '') IS NULL
         AND replace(coalesce(f.valor_final, ''), ',', '.') ~ '^[0-9]+(\\.[0-9]+)?$'
         AND replace(f.valor_final, ',', '.')::numeric > 0
