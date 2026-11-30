@@ -1,6 +1,6 @@
 # Agente — DNA AI (assistente)
 
-> Última revisão: 2026-11-30 (confirmação de apagar conversa em modal da página (components/confirmacao.tsx), sem window.confirm); 2026-11-30 (imagens na pergunta — colar, anexar, arrastar — e conversas compartilhadas com a equipe; antes: página /assistente, chat com streaming e aba "Assistente IA" em Configurações)
+> Última revisão: 2026-11-30 (corrige: apagar a conversa aberta ou clicar em Nova conversa agora limpa a tela); 2026-11-30 (confirmação de apagar conversa em modal da página (components/confirmacao.tsx), sem window.confirm); 2026-11-30 (imagens na pergunta — colar, anexar, arrastar — e conversas compartilhadas com a equipe; antes: página /assistente, chat com streaming e aba "Assistente IA" em Configurações)
 
 ## Para que serve
 

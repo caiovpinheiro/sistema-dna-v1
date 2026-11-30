@@ -174,7 +174,8 @@ function Chat({ estado }: { estado: EstadoAssistente }) {
     setErroCarga("");
     setConfirmarCompartilhar(false);
     setImagemAberta(null);
-    if (pularCarga.current === conversaId) { pularCarga.current = null; return; }
+    // Só pula a carga da conversa que ESTA tela acabou de criar (null === null limparia nada ao apagar ou em "Nova conversa").
+    if (conversaId && pularCarga.current === conversaId) { pularCarga.current = null; return; }
     // As bolhas saem da tela: as prévias locais delas não servem mais.
     for (const url of [...previasRef.current]) liberarPrevia(url);
     setInfo(null);
