@@ -74,7 +74,7 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
 
   // ---------------------------------------------------------------- administração (só administrador, pelo hook de /configuracoes)
   const adm = "/api/v1/configuracoes/assistente";
-  api.get(adm, async () => ok({ ...(await lerConfig(deps.db)), modelo_padrao: deps.config.DNA_AI_MODELO_PADRAO }));
+  api.get(adm, async () => ok({ ...(await lerConfig(deps.db)), modelo_padrao: deps.config.DNA_AI_MODELO_PADRAO || deps.config.LUNA_MODEL }));
   api.put(adm, { schema: { body: configSchema } }, async (request) => ok(await salvarConfig(deps.db, request.body, String(request.user?.sub ?? ""))));
   api.get(`${adm}/integracoes`, async () => ok(await listarIntegracoes(deps.db)));
   api.post(`${adm}/integracoes`, { schema: { body: integracaoSchema } }, async (request) => ok(await criarIntegracao(deps.db, request.body)));

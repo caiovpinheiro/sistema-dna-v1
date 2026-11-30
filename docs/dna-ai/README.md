@@ -56,7 +56,7 @@ O DNA AI usa as ferramentas MCP que já existiam: `buscar_conhecimento`, `consul
 | `DNA_AI_ENABLED` | sim para ligar | `1` liga o módulo. Com `0` (padrão), as rotas do usuário respondem 404 e o menu some. |
 | `DNA_AI_WORKER_URL` | sim | Endereço **privado** do worker, ex.: `http://dnaworkia_dna-ai-worker:3100`. |
 | `DNA_AI_WORKER_SECRET` | sim | Segredo compartilhado com o worker (32+ caracteres). |
-| `DNA_AI_MODELO_PADRAO` | não | Modelo quando a aba não define um (padrão `gpt-5-mini`). É independente do `LUNA_MODEL`. |
+| `DNA_AI_MODELO_PADRAO` | não | Modelo quando a aba não define um. Vazio (padrão) = o mesmo `LUNA_MODEL` da Luna. |
 | `DNA_AI_TIMEOUT_MS` | não | Tempo máximo de uma resposta (padrão 150000). |
 
 **Worker (`dna-ai-worker`)**: veja `dna-ai-worker/.env.example`. As principais são:

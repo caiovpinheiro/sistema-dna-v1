@@ -128,8 +128,8 @@ const envSchema = z.object({
   // Endereço PRIVADO do dna-ai-worker (ex.: http://dnaworkia_dna-ai-worker:3100) e segredo compartilhado (32+ caracteres).
   DNA_AI_WORKER_URL: z.string().optional().default(""),
   DNA_AI_WORKER_SECRET: z.string().optional().default(""),
-  // Modelo usado quando a configuração do painel não define um (independente do LUNA_MODEL da análise de currículos).
-  DNA_AI_MODELO_PADRAO: z.string().optional().default("gpt-5-mini"),
+  // Modelo do assistente quando a aba não define um. Vazio = usa o mesmo LUNA_MODEL da análise de currículos (economia).
+  DNA_AI_MODELO_PADRAO: z.string().optional().default(""),
   // Tempo máximo de uma resposta (ms), do pedido ao fim do stream.
   DNA_AI_TIMEOUT_MS: z.coerce.number().int().min(10_000).max(300_000).default(150_000),
 });

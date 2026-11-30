@@ -60,7 +60,7 @@ export class AssistenteService {
   }
 
   private modelo(cfg: ConfigAssistente) {
-    return cfg.modelo || this.deps.config.DNA_AI_MODELO_PADRAO;
+    return cfg.modelo || this.deps.config.DNA_AI_MODELO_PADRAO || this.deps.config.LUNA_MODEL;
   }
 
   // ---------------------------------------------------------------- conversas (sempre filtradas pelo usuário)
