@@ -20,6 +20,8 @@ export type CalculoHolerite = {
   proventos: number;
   total_descontos: number;
   liquido: number;
+  /** Mês do desligamento: a bolsa (e as faltas) vão para o recibo de rescisão, não para a folha. */
+  bolsa_no_recibo: boolean;
 };
 
 const centavos = (valor: number) => Math.round(valor * 100) / 100;
@@ -58,14 +60,15 @@ export function diasTrabalhados(competencia: string, inicio: string | null, demi
  * Holerite de estágio, na regra do sistema antigo: bolsa da vaga dividida pelos dias corridos do mês e
  * multiplicada pelos dias trabalhados; cada falta desconta um dia de bolsa. Estágio não tem INSS, IRRF nem FGTS.
  */
-export function calcularHolerite(entrada: { competencia: string; bolsa_base: number; inicio: string | null; demissao: string | null; lancamento: LancamentoHolerite }): CalculoHolerite {
+export function calcularHolerite(entrada: { competencia: string; bolsa_base: number; inicio: string | null; demissao: string | null; lancamento: LancamentoHolerite; bolsa_no_recibo?: boolean }): CalculoHolerite {
   const comp = lerCompetencia(entrada.competencia);
   const diasMes = comp ? diasNoMes(comp.ano, comp.mes) : 30;
   const dias = diasTrabalhados(entrada.competencia, entrada.inicio, entrada.demissao);
   const base = Math.max(0, Number(entrada.bolsa_base) || 0);
   const diaria = base / diasMes;
-  const bolsa = centavos(dias >= diasMes ? base : diaria * dias);
-  const faltas = Math.max(0, Math.min(dias, Math.floor(Number(entrada.lancamento.faltas) || 0)));
+  const noRecibo = Boolean(entrada.bolsa_no_recibo);
+  const bolsa = noRecibo ? 0 : centavos(dias >= diasMes ? base : diaria * dias);
+  const faltas = noRecibo ? 0 : Math.max(0, Math.min(dias, Math.floor(Number(entrada.lancamento.faltas) || 0)));
   const valorFaltas = centavos(diaria * faltas);
   const proventos = centavos(bolsa + Math.max(0, entrada.lancamento.auxilio_transporte || 0) + Math.max(0, entrada.lancamento.acrescimos || 0));
   const descontos = centavos(valorFaltas + Math.max(0, entrada.lancamento.descontos || 0));
@@ -78,6 +81,7 @@ export function calcularHolerite(entrada: { competencia: string; bolsa_base: num
     proventos,
     total_descontos: descontos,
     liquido: centavos(proventos - descontos),
+    bolsa_no_recibo: noRecibo,
   };
 }
 
@@ -103,7 +107,8 @@ function somaMeses(iso: string, n: number) {
 }
 
 /**
- * Acerto final do estágio: dias trabalhados (bolsa ÷ 30 × dias da sobra depois do último mês fechado, no máximo 30)
+ * Acerto final do estágio: dias trabalhados (bolsa ÷ 30 × dias do mês do desligamento, do dia 1 ou do início até o desligamento;
+ * mês cheio = 30, no máximo 30)
  * e férias proporcionais (bolsa ÷ 12 × meses). Os meses contam a partir do início: meses fechados, mais 1 se sobrar algum dia.
  * Datas em AAAA-MM-DD. Sem datas, ou com desligamento no início ou antes dele, não há recibo (null).
  */
@@ -114,15 +119,18 @@ export function calcularRescisaoEstagio(entrada: { inicio: string | null; demiss
   let fechados = 0;
   while (somaMeses(inicio, fechados + 1) - DIA_MS <= fim) fechados += 1;
   const sobra = Math.round((fim - somaMeses(inicio, fechados)) / DIA_MS) + 1;
-  const dias = Math.max(0, Math.min(30, sobra));
-  const meses = fechados + (dias > 0 ? 1 : 0);
+  const comp = demissao.slice(0, 7);
+  const dias = diasTrabalhados(comp, inicio, demissao);
+  const mesCheio = dias === diasNoMes(Number(comp.slice(0, 4)), Number(comp.slice(5, 7)));
+  const meses = fechados + (sobra > 0 ? 1 : 0);
+  const diasPagos = mesCheio ? 30 : Math.min(30, dias);
   const base = Math.max(0, Number(entrada.bolsa_base) || 0);
-  const valorDias = centavos((base / 30) * dias);
+  const valorDias = centavos((base / 30) * diasPagos);
   const valorFerias = centavos((base / 12) * meses);
   return {
     bolsa_base: centavos(base),
     meses_fechados: fechados,
-    dias_trabalhados: dias,
+    dias_trabalhados: diasPagos,
     meses,
     valor_dias: valorDias,
     valor_ferias: valorFerias,
@@ -151,7 +159,7 @@ export type HoleritePdf = {
 export function linhasDoHolerite(dados: HoleritePdf): Array<[string, string, number | null, number | null]> {
   const { calculo: c, lancamento: l } = dados;
   const linhas: Array<[string, string, number | null, number | null]> = [
-    ["Bolsa-auxílio", `${c.dias_trabalhados}/${c.dias_mes} dias`, c.bolsa_proporcional, null],
+    ["Bolsa-auxílio", c.bolsa_no_recibo ? "no recibo de rescisão" : `${c.dias_trabalhados}/${c.dias_mes} dias`, c.bolsa_proporcional, null],
   ];
   if (l.auxilio_transporte > 0) linhas.push(["Auxílio-transporte", "", centavos(l.auxilio_transporte), null]);
   if (l.acrescimos > 0) linhas.push([l.descricao_acrescimos.trim() || "Outros acréscimos", "", centavos(l.acrescimos), null]);

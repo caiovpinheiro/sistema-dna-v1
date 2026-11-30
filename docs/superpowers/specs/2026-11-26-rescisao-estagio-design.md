@@ -1,6 +1,6 @@
 # Recibo de rescisão de estágio na página de Holerite — desenho curto
 
-> Status: aguardando aprovação · Tamanho: mudança pequena
+> Status: aprovado e implementado; revisado em 2026-11-30 (regra do mês inteiro) · Tamanho: mudança pequena
 
 ## Intenção
 O financeiro precisa fechar o acerto de quem foi desligado do estágio. Hoje o Holerite só faz a folha mensal. O sistema deve calcular sozinho o acerto final e mostrar cada valor separado, mais o total, com um recibo em PDF.
@@ -43,3 +43,8 @@ O financeiro precisa fechar o acerto de quem foi desligado do estágio. Hoje o H
 
 ## Deixado para quem implementa
 Layout exato do PDF e dos textos da tela, seguindo o padrão visual existente.
+
+## Revisão de 2026-11-30 (decisão do usuário)
+- **Dias trabalhados** passam a cobrir o mês do desligamento inteiro: do dia 1 (ou do início, se entrou no mesmo mês) até o desligamento; mês cheio = 30 dias; no máximo 30. Antes eram só os dias da sobra depois do último mês fechado, o que dava R$ 325,00 para saída em 31/03 (início 01/01).
+- **Folha do mês do desligamento** não paga mais a bolsa nem desconta faltas desse estagiário (`bolsa_no_recibo`); a bolsa do mês sai só no recibo. Auxílio-transporte, acréscimos e descontos continuam na folha.
+- Meses das férias proporcionais: sem mudança (regra B).

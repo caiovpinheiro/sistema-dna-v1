@@ -62,6 +62,11 @@ function cnpjFormatado(valor: string | null) {
   return d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : (valor ?? "").trim();
 }
 
+/** Desligamento dentro da competência com recibo de rescisão válido (desistência não conta): a bolsa do mês sai no recibo. */
+function bolsaNoRecibo(competencia: string, inicio: string | null, demissao: string | null) {
+  return Boolean(demissao && demissao.slice(0, 7) === competencia && calcularRescisaoEstagio({ inicio, demissao, bolsa_base: 0 }));
+}
+
 function numero(valor: unknown) {
   const n = Number(valor);
   return Number.isFinite(n) ? n : 0;
@@ -142,7 +147,7 @@ export class HoleriteService {
         inicio,
         demissao,
         lancamento,
-        calculo: calcularHolerite({ competencia, bolsa_base: moneyToNumber(row.salario ?? "") ?? 0, inicio, demissao, lancamento }),
+        calculo: calcularHolerite({ competencia, bolsa_base: moneyToNumber(row.salario ?? "") ?? 0, inicio, demissao, lancamento, bolsa_no_recibo: bolsaNoRecibo(competencia, inicio, demissao) }),
         salvo_em: salvo?.atualizado_em ? new Date(salvo.atualizado_em).toISOString() : null,
         salvo_por: salvo?.atualizado_por ?? null,
       });
@@ -171,7 +176,7 @@ export class HoleriteService {
       for (const lancamento of lancamentos) {
         const item = porId.get(lancamento.id_contratacao);
         if (!item) throw new AppError(422, "FORA_DA_FOLHA", "Uma das contratações não é de estágio ativa neste mês nesta empresa.");
-        const calculo = calcularHolerite({ competencia: folha.competencia, bolsa_base: item.calculo.bolsa_base, inicio: item.inicio, demissao: item.demissao, lancamento });
+        const calculo = calcularHolerite({ competencia: folha.competencia, bolsa_base: item.calculo.bolsa_base, inicio: item.inicio, demissao: item.demissao, lancamento, bolsa_no_recibo: item.calculo.bolsa_no_recibo });
         await client.query(`
           INSERT INTO dna_work.holerite_estagio (
             id, id_contratacao, id_empresa, id_candidato, competencia, bolsa_base, dias_mes, dias_trabalhados, bolsa_proporcional,
@@ -185,7 +190,7 @@ export class HoleriteService {
             atualizado_por = EXCLUDED.atualizado_por, atualizado_em = now()
         `, [
           randomUUID(), item.id_contratacao, idEmpresa, item.id_candidato, folha.competencia, calculo.bolsa_base, calculo.dias_mes,
-          calculo.dias_trabalhados, calculo.bolsa_proporcional, Math.min(lancamento.faltas, calculo.dias_trabalhados), calculo.valor_faltas,
+          calculo.dias_trabalhados, calculo.bolsa_proporcional, calculo.bolsa_no_recibo ? 0 : Math.min(lancamento.faltas, calculo.dias_trabalhados), calculo.valor_faltas,
           lancamento.auxilio_transporte, lancamento.acrescimos, lancamento.descricao_acrescimos, lancamento.descontos,
           lancamento.descricao_descontos, calculo.liquido, usuario,
         ]);

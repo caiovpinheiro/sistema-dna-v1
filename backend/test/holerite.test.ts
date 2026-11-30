@@ -52,31 +52,42 @@ test("rescisão: exemplo do usuário", () => {
   assert.deepEqual(r, { bolsa_base: 1300, meses_fechados: 2, dias_trabalhados: 30, meses: 3, valor_dias: 1300, valor_ferias: 325, total: 1625 });
 });
 
-test("rescisão: início no meio do mês", () => {
+test("rescisão: início no meio do mês paga o mês do desligamento inteiro", () => {
   const r = calcularRescisaoEstagio({ inicio: "2026-01-15", demissao: "2026-03-30", bolsa_base: 1200 });
-  assert.equal(r?.meses_fechados, 2);
-  assert.equal(r?.dias_trabalhados, 16);
-  assert.equal(r?.meses, 3);
-  assert.equal(r?.valor_dias, 640);
-  assert.equal(r?.valor_ferias, 300);
-  assert.equal(r?.total, 940);
-});
-
-test("rescisão: meses exatos, sem sobra", () => {
-  const r = calcularRescisaoEstagio({ inicio: "2026-01-15", demissao: "2026-03-14", bolsa_base: 1200 });
-  assert.equal(r?.meses_fechados, 2);
-  assert.equal(r?.dias_trabalhados, 0);
-  assert.equal(r?.meses, 2);
-  assert.equal(r?.valor_dias, 0);
-  assert.equal(r?.valor_ferias, 200);
-});
-
-test("rescisão: sobra máxima de um mês de 31 dias", () => {
-  const r = calcularRescisaoEstagio({ inicio: "2026-03-01", demissao: "2026-05-30", bolsa_base: 1200 });
   assert.equal(r?.meses_fechados, 2);
   assert.equal(r?.dias_trabalhados, 30);
   assert.equal(r?.meses, 3);
   assert.equal(r?.valor_dias, 1200);
+  assert.equal(r?.valor_ferias, 300);
+  assert.equal(r?.total, 1500);
+});
+
+test("rescisão: saída no último dia do mês paga o mês cheio", () => {
+  assert.deepEqual(calcularRescisaoEstagio({ inicio: "2026-01-01", demissao: "2026-03-31", bolsa_base: 1300 }),
+    { bolsa_base: 1300, meses_fechados: 3, dias_trabalhados: 30, meses: 3, valor_dias: 1300, valor_ferias: 325, total: 1625 });
+  const fevereiro = calcularRescisaoEstagio({ inicio: "2026-01-01", demissao: "2026-02-28", bolsa_base: 1200 });
+  assert.equal(fevereiro?.dias_trabalhados, 30);
+  assert.equal(fevereiro?.valor_dias, 1200);
+  assert.equal(fevereiro?.meses, 2);
+});
+
+test("rescisão: saída no meio do mês paga os dias do mês até o desligamento", () => {
+  const r = calcularRescisaoEstagio({ inicio: "2026-01-15", demissao: "2026-03-14", bolsa_base: 1200 });
+  assert.equal(r?.meses_fechados, 2);
+  assert.equal(r?.meses, 2);
+  assert.equal(r?.dias_trabalhados, 14);
+  assert.equal(r?.valor_dias, 560);
+  assert.equal(r?.valor_ferias, 200);
+  const outra = calcularRescisaoEstagio({ inicio: "2026-01-01", demissao: "2026-03-15", bolsa_base: 1200 });
+  assert.equal(outra?.dias_trabalhados, 15);
+  assert.equal(outra?.meses, 3);
+});
+
+test("rescisão: entrada e saída no mesmo mês contam do início", () => {
+  const r = calcularRescisaoEstagio({ inicio: "2026-03-10", demissao: "2026-03-20", bolsa_base: 1200 });
+  assert.equal(r?.dias_trabalhados, 11);
+  assert.equal(r?.meses, 1);
+  assert.equal(r?.valor_dias, 440);
 });
 
 test("rescisão: início no dia 31 e fevereiro", () => {
@@ -108,4 +119,18 @@ test("recibo de rescisão em PDF: uma página por estagiário", async () => {
 test("rescisão: data impossível não gera recibo", () => {
   assert.equal(calcularRescisaoEstagio({ inicio: "2026-02-30", demissao: "2026-03-30", bolsa_base: 1200 }), null);
   assert.equal(calcularRescisaoEstagio({ inicio: "2026-01-01", demissao: "2026-13-01", bolsa_base: 1200 }), null);
+});
+
+test("folha do mês do desligamento: bolsa vai para o recibo, sem faltas, e o resto continua", () => {
+  const r = calcularHolerite({
+    competencia: "2026-03", bolsa_base: 1300, inicio: "2026-01-01", demissao: "2026-03-30", bolsa_no_recibo: true,
+    lancamento: { ...vazio, faltas: 3, auxilio_transporte: 100 },
+  });
+  assert.equal(r.bolsa_no_recibo, true);
+  assert.equal(r.dias_trabalhados, 30);
+  assert.equal(r.bolsa_proporcional, 0);
+  assert.equal(r.valor_faltas, 0);
+  assert.equal(r.liquido, 100);
+  assert.equal(linhasDoHolerite({ competencia: "2026-03", empresa: { razao_social: "", cnpj: "" }, estagiario: { nome: "", cpf: "", cargo: "", inicio: null }, lancamento: { ...vazio, faltas: 3, auxilio_transporte: 100 }, calculo: r })[0][1], "no recibo de rescisão");
+  assert.equal(calcularHolerite({ competencia: "2026-03", bolsa_base: 1300, inicio: "2026-01-01", demissao: "2026-03-30", lancamento: vazio }).bolsa_no_recibo, false);
 });

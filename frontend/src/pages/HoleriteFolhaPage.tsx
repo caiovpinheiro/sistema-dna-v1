@@ -9,7 +9,7 @@ import { dateBr, money } from "@/lib/format";
 import { VoltarLink } from "../components/voltar";
 
 type Lancamento = { faltas: number; auxilio_transporte: number; acrescimos: number; descricao_acrescimos: string; descontos: number; descricao_descontos: string };
-type Calculo = { dias_mes: number; dias_trabalhados: number; bolsa_base: number; bolsa_proporcional: number; valor_faltas: number; proventos: number; total_descontos: number; liquido: number };
+type Calculo = { dias_mes: number; dias_trabalhados: number; bolsa_base: number; bolsa_proporcional: number; valor_faltas: number; proventos: number; total_descontos: number; liquido: number; bolsa_no_recibo?: boolean };
 type Item = { id_contratacao: number; nome: string; cpf: string; cargo: string; inicio: string | null; demissao: string | null; lancamento: Lancamento; calculo: Calculo; salvo_em: string | null; salvo_por: string | null };
 type Folha = { competencia: string; empresa: { id_empresa: string; razao_social: string; nome_fantasia: string; cnpj: string }; itens: Item[]; fora_do_estagio: number; total_liquido: number };
 
@@ -52,7 +52,7 @@ const centavos = (valor: number) => Math.round(valor * 100) / 100;
 /** Mesma conta do backend (lib/holerite.ts), para o líquido mudar enquanto digita. */
 function liquidoDe(calculo: Calculo, l: Lancamento) {
   const diaria = calculo.bolsa_base / calculo.dias_mes;
-  const faltas = Math.min(l.faltas, calculo.dias_trabalhados);
+  const faltas = calculo.bolsa_no_recibo ? 0 : Math.min(l.faltas, calculo.dias_trabalhados);
   return centavos(calculo.bolsa_proporcional + l.auxilio_transporte + l.acrescimos - centavos(diaria * faltas) - l.descontos);
 }
 
@@ -162,7 +162,7 @@ export function HoleriteFolhaPage() {
                       <td className="min-w-52">
                         <p className="font-semibold text-navy-900">{item.nome}</p>
                         <p className="text-xs text-slate-500">{[item.cpf, item.cargo].filter(Boolean).join(", ")}</p>
-                        {item.demissao && item.demissao !== item.inicio && item.demissao.slice(0, 7) === competencia ? <p className="text-xs font-medium text-amber-700">Desligado em {dateBr(item.demissao)}: veja o recibo na aba Rescisões antes de pagar o mês de novo.</p> : null}
+                        {item.calculo.bolsa_no_recibo && item.demissao ? <p className="text-xs font-medium text-amber-700">Desligado em {dateBr(item.demissao)}: a bolsa deste mês sai no recibo de rescisão (aba Rescisões).</p> : null}
                       </td>
                       <td className="whitespace-nowrap">
                         <p className="tabular-nums text-slate-700">{item.calculo.dias_trabalhados} de {item.calculo.dias_mes}</p>
@@ -172,9 +172,9 @@ export function HoleriteFolhaPage() {
                       </td>
                       <td className="whitespace-nowrap text-right">
                         <p className="font-semibold tabular-nums text-navy-900">{money(item.calculo.bolsa_proporcional)}</p>
-                        {item.calculo.bolsa_proporcional !== item.calculo.bolsa_base ? <p className="text-xs tabular-nums text-slate-500">de {money(item.calculo.bolsa_base)}</p> : null}
+                        {item.calculo.bolsa_no_recibo ? <p className="text-xs text-slate-500">no recibo de rescisão</p> : item.calculo.bolsa_proporcional !== item.calculo.bolsa_base ? <p className="text-xs tabular-nums text-slate-500">de {money(item.calculo.bolsa_base)}</p> : null}
                       </td>
-                      <td><Input inputMode="numeric" aria-label={`Faltas de ${item.nome}`} placeholder="0" value={r.faltas} onChange={(event) => mudar(item.id_contratacao, "faltas", event.target.value.replace(/\D/g, "").slice(0, 2))} /></td>
+                      <td><Input inputMode="numeric" aria-label={`Faltas de ${item.nome}`} placeholder="0" disabled={item.calculo.bolsa_no_recibo} title={item.calculo.bolsa_no_recibo ? "A bolsa deste mês sai no recibo de rescisão" : undefined} value={item.calculo.bolsa_no_recibo ? "" : r.faltas} onChange={(event) => mudar(item.id_contratacao, "faltas", event.target.value.replace(/\D/g, "").slice(0, 2))} /></td>
                       <td><Input inputMode="decimal" aria-label={`Auxílio-transporte de ${item.nome}`} placeholder="0,00" value={r.auxilio_transporte} onChange={(event) => mudar(item.id_contratacao, "auxilio_transporte", event.target.value)} /></td>
                       <td>
                         <div className="grid gap-1.5">
