@@ -142,6 +142,8 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       role: request.user.role,
       admin: sessao.admin,
       paginas: sessao.paginas,
+      // Módulos opcionais ligados no servidor (o menu esconde o que estiver desligado).
+      recursos: { dna_ai: config.DNA_AI_ENABLED === true },
     });
   });
 

@@ -19,7 +19,10 @@
     "mcp:lint": "npm run lint --prefix mcp-server",
     "mcp:build": "npm run build --prefix mcp-server",
     "mcp:test": "npm test --prefix mcp-server",
-    "workflows:test": "node --test scripts/*.test.mjs"
+    "workflows:test": "node --test scripts/*.test.mjs",
+    "ai:lint": "npm run lint --prefix dna-ai-worker",
+    "ai:build": "npm run build --prefix dna-ai-worker",
+    "ai:test": "npm test --prefix dna-ai-worker"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

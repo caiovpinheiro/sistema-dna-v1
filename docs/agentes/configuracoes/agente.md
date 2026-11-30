@@ -1,6 +1,6 @@
 # Agente — Configurações
 
-> Última revisão: 2026-11-26 (Fase 5: aba Base de conhecimento)
+> Última revisão: 2026-11-30 (DNA AI: aba Assistente IA e página "DNA AI" no catálogo)
 
 ## Para que serve
 
@@ -20,7 +20,7 @@ Componentes internos: `PaginasMarcadas` (caixas agrupadas por área, cada área 
 
 Frontend
 - `frontend/src/pages/ConfiguracoesPage.tsx` — tudo da tela.
-- `frontend/src/components/shell.tsx` — link "Configurações" só aparece para admin; a rota mostra "Somente o administrador configura os acessos." para os demais (`shell.tsx:283`).
+- `frontend/src/components/shell.tsx` — link "Configurações" só aparece para admin; a rota mostra "Somente o administrador configura os acessos." para os demais (`shell.tsx`, no `<main>`).
 - `frontend/src/components/ui.tsx`, `frontend/src/lib/api.ts`.
 
 Backend
@@ -61,6 +61,7 @@ Variável usada: `ADMIN_EMAIL` (o administrador do ambiente). Nenhum serviço ex
 - Desmarcar "Pode entrar no sistema" bloqueia o login (`findStaff` exige `ativo`) e as requisições já abertas (403 `SEM_ACESSO`); as páginas ficam guardadas.
 - Apagar (`acesso.service.ts:87-115`): 404 se não existe; admin → 409 `ADMIN_PROTEGIDO`; o próprio usuário logado → 409 `PROPRIO_USUARIO`. Apaga páginas e usuário numa transação. É definitivo. O frontend esconde o botão para admin e pede confirmação ("isso não pode ser desfeito").
 - A mudança de páginas vale na próxima requisição da pessoa, porque a permissão é lida do banco a cada chamada (`daSessao`); o menu dela só muda quando o frontend recarregar `/auth/me`.
+- **DNA AI** (`assistente`, grupo Geral): libera a página `/assistente` (item "DNA AI" do menu, que só aparece se o servidor também tiver `DNA_AI_ENABLED` ligado) e as rotas `/api/v1/assistente/*`. Ninguém recebe a página automaticamente (sem migration de liberação); o administrador marca a caixa. **É aqui que se define quem usa o assistente**; a aba Assistente IA não tem seletor de pessoas. Detalhes em [assistente](../assistente/agente.md).
 - **Disparador pelo CRM** (`disparador-crm`, grupo Geral): item "Pelo CRM" do grupo "Disparador" do menu e as rotas `/api/v1/disparo-crm/*`. Não é liberada para ninguém automaticamente (não há migration); o administrador marca a caixa. Detalhes em [disparador](../disparador/agente.md).
 - **Disparador Infojobs** (`disparador`, grupo Geral): é o item externo "Infojobs" do grupo "Disparador" do menu (`DISPARADOR_URL` em `shell.tsx`, abre em nova aba). A caixa só mostra ou esconde o item do menu; não protege nenhuma rota da API nem o endereço externo, que tem acesso próprio. Quando a página entrou no catálogo (2026-11-13), a migration `20261113170000_pagina_disparador` liberou para todos os usuários que já tinham login, porque até ali o item aparecia para todos. Usuário novo só vê se a caixa for marcada.
 - Mensagens de sucesso: "Usuário criado.", "Acesso salvo.", "Usuário apagado."; após criar, o novo usuário fica selecionado.
@@ -111,3 +112,19 @@ Rota `/configuracoes?aba=conhecimento` (só administrador). Componentes: `fronte
 API (`backend/src/conhecimento/admin.ts`, prefixo `/api/v1/configuracoes/conhecimento`): GET `opcoes`, `categorias`, `artigos`, `artigos/:id`, `artigos/:id/versoes`, `artigos/:id/versoes/:v`, `auditoria`, `busca`; POST `categorias`, `artigos`, `artigos/:id/publicar|arquivar|reativar|duplicar`, `artigos/:id/versoes/:v/restaurar`, `importar`; PATCH `categorias/:id`, `artigos/:id`; PUT `artigos/:id/rascunho`.
 
 Dados: `dna_work.conhecimento_*` (migration `20261128120000_conhecimento`). Regras completas em `docs/mcp/conhecimento.md`. Cuidados: a versão publicada é imutável; publicar é a única forma de mudar o que o MCP vê; nunca colocar dados pessoais, conversas reais ou credenciais nos artigos. Testes: `backend/test/mcp-conhecimento.test.ts`, `frontend/test/markdown.test.ts`.
+
+
+## Aba "Assistente IA" (DNA AI)
+
+Rota `/configuracoes?aba=assistente` (chip "Assistente IA"; só administrador, pelo mesmo hook de `/api/v1/configuracoes*`; funciona com `DNA_AI_ENABLED` desligado, para configurar antes de ligar). Componente: `frontend/src/components/configuracoes-assistente.tsx`. No topo, um aviso lembra que quem pode usar o assistente é definido na aba Acessos (página "DNA AI"). Quatro áreas:
+
+- **Configuração**: "Assistente ativo" (pausa para todos sem deploy), modelo da OpenAI (vazio = `modelo_padrao` do servidor, `DNA_AI_MODELO_PADRAO`), instruções institucionais (textarea grande, 20 a 20.000 caracteres) e limites: tokens por resposta (256–32.000), consultas por resposta (0–30), mensagens por dia (1–10.000) e por minuto (1–120) por pessoa, mensagens de contexto (2–100), retenção em dias (30–3.650), orçamento mensal em US$ (0 = sem limite) e preços por 1M tokens de entrada e saída (para estimar custo). A tela valida as mesmas faixas do `configSchema` do backend antes do PUT. O aviso de sucesso fica no componente pai porque o formulário remonta quando a configuração recarrega.
+- **Integrações**: lista (ativa/desativada, tipo, prefixo, slug ou URL, autenticação, último erro) com editar e remover (confirmação). Formulário: nome (2–80), prefixo das ferramentas (`[a-z][a-z0-9]{1,15}`, entra no nome da função, ex.: `dna__buscar_vagas`), tipo "Interno" (slug de uma integração da aba Integrações MCP; autenticação fixa "token do próprio colaborador") ou "MCP remoto" (URL https; autenticação "variável de ambiente do worker" ou "sem autenticação"), nome da variável só quando a autenticação é "ambiente" (`DNA_AI_MCP_*`, com a dica de que o token de verdade fica no ambiente do `dna-ai-worker`) e "Integração ativa". Nenhum token é mostrado ou enviado por esta tela.
+- **Consumo**: mês (`<input type="month">`, padrão o mês atual) → orçamento usado × limite com barra (âmbar a partir de 80%, vermelha em 100%), totais (conversas, mensagens, tokens de entrada e saída, custo estimado, consultas a ferramentas e as com erro, erros) e tabela por colaborador. Mostra o aviso `custo_estimado` quando os preços estão zerados.
+- **Status**: `DNA_AI_ENABLED`, "ativo no painel", gateway MCP interno ligado, worker (configurado, pronto, OpenAI configurada, latência, gerações em andamento / concorrência máxima, erro do `/ready`), integrações com último erro e tabela de erros recentes (respostas e ferramentas, com código e colaborador). Botão "Verificar de novo".
+
+API (`backend/src/assistente/index.ts`, prefixo `/api/v1/configuracoes/assistente`, contrato em `docs/dna-ai/contrato.md`, seção 3): GET e PUT `/`; GET e POST `integracoes`; PATCH e DELETE `integracoes/:id`; GET `consumo?mes=AAAA-MM`; GET `status`. O contrato não detalha o formato de consumo e status; a tela segue os nomes do backend (`totais.custo_usd`, `por_usuario`, `flag.DNA_AI_ENABLED`, `worker.ok`/`detalhe`, `erros.respostas`/`erros.ferramentas`) e lê de forma tolerante (campo ausente vira 0 ou "—").
+
+Dados: `dna_work.ai_config` (linha única), `dna_work.ai_integracao`, `dna_work.ai_mensagem`, `dna_work.ai_execucao_ferramenta` (migration `20261130120000_dna_ai`). Cuidados: não colocar senha, token ou dado pessoal nas instruções; mudança de configuração vale na próxima mensagem; a variável `DNA_AI_MCP_*` precisa existir no worker com o mesmo nome. Testes: `backend/test/assistente.test.ts`; a tela não tem teste automatizado.
+
+O Markdown seguro (`lib/markdown.ts`/`components/markdown.tsx`) usado pela pré-visualização da Base de conhecimento passou a entender tabelas GFM (`| a | b |` + `|---|---|`) e ganhou a opção `linksInternos`, usada só pelo chat do DNA AI; a base de conhecimento continua aceitando só links http(s) e mailto.

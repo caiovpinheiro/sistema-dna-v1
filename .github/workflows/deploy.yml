@@ -8,6 +8,8 @@ on:
     paths-ignore:
       - "mcp-server/**"
       - "docs/mcp/**"
+      - "dna-ai-worker/**"
+      - "docs/dna-ai/**"
       - ".github/workflows/deploy-independente.yml"
       - ".github/workflows/mcp-ci.yml"
       - ".github/workflows/diagnostico-testes.yml"

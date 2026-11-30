@@ -130,3 +130,20 @@ jobs:
         run: |
           test "$(docker run --rm --entrypoint id mcp-server:ci -u)" != "0"
           ! docker run --rm --entrypoint sh mcp-server:ci -c 'ls node_modules | grep -x pg'
+
+  # DNA AI: worker independente (sem banco). Só valida; nunca publica nem implanta.
+  testes-dna-ai-worker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix dna-ai-worker
+      - run: npm run lint --prefix dna-ai-worker
+      - run: npm run build --prefix dna-ai-worker
+      - run: npm test --prefix dna-ai-worker
+      - name: Build da imagem do worker (sem publicar)
+        run: docker build -t dna-ai-worker:ci dna-ai-worker
+      - name: Imagem roda sem root
+        run: test "$(docker run --rm --entrypoint id dna-ai-worker:ci -u)" != "0"

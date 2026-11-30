@@ -138,3 +138,7 @@ Cada arquivo cria e apaga seu próprio banco em um PostgreSQL local (nunca produ
 - Aba **Base de conhecimento** em Configurações; ferramentas `buscar_conhecimento`, `consultar_documento` e `listar_categorias_conhecimento` (total: 32 ferramentas). Detalhes, modelo, pesquisa, segurança e importação em `docs/mcp/conhecimento.md`.
 - Migration aditiva `20261128120000_conhecimento` (cria também as 16 categorias iniciais, sem artigos).
 - Abrangência futura por responsável do lead no Bwipo: só documentada (`abrangencia.md`).
+
+## DNA AI (assistente do painel) como cliente do MCP
+
+O assistente nativo (docs/dna-ai/README.md) usa este mesmo MCP. O monólito emite, para o usuário logado no painel, um token de leitura de vida curta para a integração configurada, e o worker chama o gateway com ele. As regras deste documento valem igual (vínculo, ferramentas, abrangência, limite, auditoria); nas auditorias o cliente aparece como `dna-ai-painel`. Ferramenta nova aparece no DNA AI na próxima pergunta e no ChatGPT após atualizar a conexão.

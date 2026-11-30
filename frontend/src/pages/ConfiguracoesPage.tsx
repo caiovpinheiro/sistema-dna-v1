@@ -3,6 +3,7 @@ import { Save, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { BaseConhecimento } from "@/components/base-conhecimento";
+import { ConfiguracoesAssistente } from "@/components/configuracoes-assistente";
 import { IntegracoesMcp } from "@/components/integracoes-mcp";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Skeleton, cn } from "@/components/ui";
@@ -18,14 +19,23 @@ function mensagem(error: unknown) {
   return error instanceof ApiError ? error.message : "";
 }
 
-/** Abas de Configurações: acessos ao painel e integrações MCP (só administrador). */
+/** Abas de Configurações: acessos, integrações MCP, base de conhecimento e assistente IA (só administrador). */
 export function ConfiguracoesPage() {
   const [params, setParams] = useSearchParams();
   const bruta = params.get("aba");
-  const aba = bruta === "mcp" || bruta === "conhecimento" ? bruta : "acessos";
+  const aba = bruta === "mcp" || bruta === "conhecimento" || bruta === "assistente" ? bruta : "acessos";
   const abas = (
-    <FiltroChips rotulo="Abas de Configurações" valor={aba} onChange={(id) => setParams(id === "acessos" ? {} : { aba: id })} opcoes={[{ id: "acessos", rotulo: "Acessos" }, { id: "mcp", rotulo: "Integrações MCP" }, { id: "conhecimento", rotulo: "Base de conhecimento" }]} />
+    <FiltroChips rotulo="Abas de Configurações" valor={aba} onChange={(id) => setParams(id === "acessos" ? {} : { aba: id })} opcoes={[{ id: "acessos", rotulo: "Acessos" }, { id: "mcp", rotulo: "Integrações MCP" }, { id: "conhecimento", rotulo: "Base de conhecimento" }, { id: "assistente", rotulo: "Assistente IA" }]} />
   );
+  if (aba === "assistente") {
+    return (
+      <div className="grid gap-5">
+        <CabecalhoPagina titulo="Configurações" descricao="Assistente IA (DNA AI): modelo, instruções, limites e orçamento, integrações que ele consulta, consumo do mês e status." />
+        {abas}
+        <ConfiguracoesAssistente />
+      </div>
+    );
+  }
   if (aba === "conhecimento") {
     return (
       <div className="grid gap-5">
