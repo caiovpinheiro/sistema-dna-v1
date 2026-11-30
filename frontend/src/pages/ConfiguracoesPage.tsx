@@ -10,7 +10,7 @@ import { Badge, Button, Card, Empty, Field, Input, Skeleton, cn } from "@/compon
 import { ApiError, api } from "@/lib/api";
 
 type Pagina = { id: string; nome: string; grupo: string };
-type Usuario = { id: string; nome: string; email: string; ativo: boolean; admin: boolean; paginas: string[] };
+type Usuario = { id: string; nome: string; email: string; ativo: boolean; admin: boolean; protegido?: boolean; paginas: string[] };
 type Painel = { total: number; com_acesso: number; sem_acesso: number; paginas: Pagina[]; usuarios: Usuario[]; criado?: string };
 
 const NOVO = "novo";
@@ -66,9 +66,9 @@ function AcessosAba({ abas }: { abas: ReactNode }) {
   const usuario = dados?.usuarios.find((item) => item.id === escolhido) ?? null;
   const atualizar = () => client.invalidateQueries({ queryKey: ["acessos"] });
   const salvar = useMutation({
-    mutationFn: (input: { id: string; ativo: boolean; paginas: string[]; senha?: string }) => api<Painel>(`/api/v1/configuracoes/usuarios/${input.id}`, {
+    mutationFn: (input: { id: string; ativo: boolean; paginas: string[]; senha?: string; admin?: boolean }) => api<Painel>(`/api/v1/configuracoes/usuarios/${input.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ ativo: input.ativo, paginas: input.paginas, ...(input.senha ? { senha: input.senha } : {}) }),
+      body: JSON.stringify({ ativo: input.ativo, paginas: input.paginas, ...(input.senha ? { senha: input.senha } : {}), ...(input.admin !== undefined ? { admin: input.admin } : {}) }),
     }),
     onSuccess: async () => { setAviso("Acesso salvo."); await atualizar(); },
   });
@@ -153,7 +153,7 @@ function AcessosAba({ abas }: { abas: ReactNode }) {
                 paginas={dados.paginas}
                 pendente={salvar.isPending || apagar.isPending}
                 erro={mensagem(salvar.error) || mensagem(apagar.error)}
-                onSave={(ativo, paginas, senha) => { setAviso(""); salvar.mutate({ id: usuario.id, ativo, paginas, senha }); }}
+                onSave={(ativo, paginas, senha, admin) => { setAviso(""); salvar.mutate({ id: usuario.id, ativo, paginas, senha, admin }); }}
                 onDelete={() => { setAviso(""); apagar.mutate(usuario.id); }}
               />
             ) : <Empty title="Nenhuma pessoa escolhida" text="Escolha uma pessoa na lista para definir o acesso, ou use “Novo usuário” para criar um login." />}
@@ -281,10 +281,11 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
   paginas: Pagina[];
   pendente: boolean;
   erro: string;
-  onSave: (ativo: boolean, paginas: string[], senha?: string) => void;
+  onSave: (ativo: boolean, paginas: string[], senha?: string, admin?: boolean) => void;
   onDelete: () => void;
 }) {
   const [ativo, setAtivo] = useState(usuario.ativo);
+  const [admin, setAdmin] = useState(usuario.admin);
   const [marcadas, setMarcadas] = useState<string[]>(usuario.paginas);
   const [senha, setSenha] = useState("");
   const [aviso, setAviso] = useState("");
@@ -297,7 +298,7 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
       return;
     }
     setAviso("");
-    onSave(ativo, marcadas, nova || undefined);
+    onSave(ativo, marcadas, nova || undefined, usuario.protegido ? undefined : admin);
     setSenha("");
   }
   return (
@@ -321,6 +322,19 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
           </div>
         </div>
       ) : null}
+      <Secao titulo="Perfil">
+        <label className="grid gap-0.5 text-sm font-medium text-slate-700">
+          <span className="flex items-center gap-2">
+            <input type="checkbox" className="h-4 w-4 accent-cyan-700" checked={admin} disabled={usuario.protegido} onChange={(event) => setAdmin(event.target.checked)} />
+            Administrador
+          </span>
+          <span className="pl-6 text-xs font-normal text-slate-500">
+            {usuario.protegido
+              ? "Administrador definido no servidor: não pode ser rebaixado por aqui."
+              : "Acesso a todas as páginas, inclusive Configurações (acessos, integrações MCP e DNA AI). Ninguém pode tirar o próprio acesso de administrador."}
+          </span>
+        </label>
+      </Secao>
       <Secao titulo="Senha" texto="Deixe em branco para manter a senha atual.">
         <div className="max-w-sm">
           <Field label="Nova senha">
@@ -328,7 +342,7 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
           </Field>
         </div>
       </Secao>
-      {usuario.admin ? (
+      {admin ? (
         <Secao titulo="Páginas que pode usar">
           <Alerta tom="info">O administrador usa todas as páginas. Essa conta não é limitada aqui.</Alerta>
         </Secao>

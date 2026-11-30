@@ -57,6 +57,7 @@ import { z } from "zod";
 import { iniciarMcp } from "./mcp/index.js";
 import { registrarAdminMcp } from "./mcp/admin.js";
 import { registrarAssistente } from "./assistente/index.js";
+import { CrmAtendimentoService } from "./crm-atendimento/servico.js";
 import { ConhecimentoService } from "./conhecimento/conhecimento.service.js";
 import { registrarAdminConhecimento } from "./conhecimento/admin.js";
 import { criarRegistroPadrao } from "./mcp/ferramentas/index.js";
@@ -210,19 +211,22 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   // MCP: desligado por padrão (MCP_ENABLED). Ligado, registra OAuth/consentimento aqui e a API interna em app separado.
   const conhecimento = new ConhecimentoService(context.db);
   registrarAdminConhecimento(app, conhecimento);
+  // Atendimento no CRM (ferramentas MCP e vínculo colaborador ↔ atendente na aba Assistente IA).
+  const crmAtendimento = new CrmAtendimentoService(context.db);
   const mcpRuntime = await iniciarMcp(app, {
     db: context.db, config: context.config, acesso: services.acesso,
     servicos: {
       db: context.db, vagas: services.vagas, cadastro: services.cadastro, empresas, candidatos: services.candidatos, processos: services.processos,
       contratacoes: services.contratacoes, dashboard: services.dashboard, metricas: services.metricas, triagem: services.triagem,
       matching: services.matching, dossie: services.dossie, conhecimento,
+      crmAtendimento,
       origem: (from, to) => origemComCache(context.db, from, to),
     },
   });
   // Gestão administrativa do MCP (aba Integrações MCP): só administrador (prefixo /configuracoes), funciona também com o MCP desligado.
   registrarAdminMcp(app, { db: context.db, config: context.config, acesso: services.acesso, registro: mcpRuntime?.registro ?? criarRegistroPadrao(), runtime: mcpRuntime });
   // DNA AI (assistente nativo): rotas do usuário e da administração. Com DNA_AI_ENABLED desligado, as do usuário respondem 404.
-  registrarAssistente(app, { db: context.db, config: context.config });
+  registrarAssistente(app, { db: context.db, config: context.config, crm: crmAtendimento });
   app.withTypeProvider<ZodTypeProvider>().post("/api/v1/candidatos/:id/acesso-lms", {
     schema: {
       tags: ["candidatos"],

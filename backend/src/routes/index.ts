@@ -736,9 +736,9 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     schema: {
       tags: ["configuracoes"],
       params: z.object({ id: z.string().uuid() }),
-      body: z.object({ ativo: z.boolean(), paginas: z.array(z.string()), senha: z.string().trim().min(8).max(80).optional() }),
+      body: z.object({ ativo: z.boolean(), paginas: z.array(z.string()), senha: z.string().trim().min(8).max(80).optional(), admin: z.boolean().optional() }),
     },
-  }, async (request) => ok(await services.acesso.salvar(request.params.id, request.body)));
+  }, async (request) => ok(await services.acesso.salvar(request.params.id, request.body, request.user)));
   api.post("/api/v1/configuracoes/usuarios", {
     schema: {
       tags: ["configuracoes"],

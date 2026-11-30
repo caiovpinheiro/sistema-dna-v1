@@ -27,6 +27,7 @@ export const MODULOS: ReadonlyArray<{ id: string; rotulo: string; finalidade: st
   { id: "processos", rotulo: "Processos", finalidade: "Consultar processos seletivos e suas etapas." },
   { id: "contratacoes", rotulo: "Contratações", finalidade: "Consultar contratações, sem salário e sem documentos." },
   { id: "gestao", rotulo: "Gestão", finalidade: "Indicadores gerenciais agregados (restritos à administração por padrão)." },
+  { id: "crm", rotulo: "CRM (atendimentos)", finalidade: "Ver os próprios atendimentos de WhatsApp no CRM Bwipo e ler a conversa de um candidato para sugerir a resposta." },
   { id: "conhecimento", rotulo: "Base de conhecimento", finalidade: "Consultar procedimentos, regras, estratégias e treinamentos oficiais publicados pela DNA Work." },
 ];
 

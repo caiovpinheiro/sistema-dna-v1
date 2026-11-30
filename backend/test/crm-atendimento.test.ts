@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import test, { after, before } from "node:test";
+import { nomeCorresponde } from "../src/crm-atendimento/servico.js";
+import { criarAmbiente, criarIntegracao, criarUsuario, loginBootstrap, obterTokens, requisicaoInterna, type Ambiente, type UsuarioTeste } from "./mcp-suporte.js";
+
+// Atendimento no CRM Bwipo pelas ferramentas MCP, contra um CRM falso que imita os endpoints reais
+// (GET /api/conversations com assignedToId/status/search e GET /api/conversations/:id/messages) e exige a chave.
+
+const CHAVE = "chave-crm-de-teste";
+const EDU = { id: "u-edu", name: "Eduardo Maia", type: "HUMAN" };
+const DIO = { id: "u-dio", name: "Diogo Alves", type: "HUMAN" };
+const KET = { id: "u-ket", name: "Ketly Carvalho", type: "HUMAN" };
+const IA = { id: "u-ia", name: "Atendente - Candidaturas", type: "AI" };
+const conversa = (id: string, atendente: typeof EDU, contato: string, extra: Record<string, unknown> = {}) => ({
+  id, status: "OPEN", channel: "whatsapp", unreadCount: 2, lastMessageAt: "2026-11-30T10:00:00.000Z", lastMessageDirection: "in",
+  assignedToId: atendente.id, assignedTo: atendente, contact: { id: `ct-${id}`, name: contato, phone: "5511988887777" },
+  lastMessagePreview: { content: "Oi, meu telefone é 11 98888-7777", direction: "in" }, ...extra,
+});
+const CONVERSAS = [
+  conversa("conv-maria", EDU, "Maria Souza"),
+  conversa("conv-joao", EDU, "João Lima", { status: "RESOLVED", lastMessageDirection: "out" }),
+  conversa("conv-paula", DIO, "Paula Rocha"),
+  conversa("conv-ket", KET, "Carlos Dias"),
+  conversa("conv-ia", IA, "Robô Teste"),
+];
+let ignorarFiltro = false;
+let crm: http.Server;
+let amb: Ambiente;
+let edu: UsuarioTeste; let ketly: UsuarioTeste; let ze: UsuarioTeste;
+let tEdu: string; let tKetly: string; let tZe: string;
+let admin: string;
+const SLUG = "crm";
+const FERRAMENTAS = ["crm_meu_usuario", "crm_meus_atendimentos", "crm_conversa_candidato"];
+
+before(async () => {
+  crm = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://x");
+    const json = (status: number, corpo: unknown) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(corpo)); };
+    if (req.headers.authorization !== `Bearer ${CHAVE}`) return json(401, { message: "Não autorizado." });
+    const msgs = /^\/api\/conversations\/([^/]+)\/messages$/.exec(url.pathname);
+    if (msgs) {
+      return json(200, {
+        messages: [
+          { id: "m1", content: "Olá! Vi a vaga de atendente. Meu e-mail é maria@exemplo.com", createdAt: "2026-11-30T09:00:00.000Z", direction: "in", messageType: "text", senderName: "Maria", authorType: "human" },
+          { id: "m2", content: "Distribuído para Eduardo", createdAt: "2026-11-30T09:00:01.000Z", direction: "out", messageType: "event:distribuicao", authorType: "system" },
+          { id: "m3", content: "Oi Maria! Qual seu bairro?", createdAt: "2026-11-30T09:01:00.000Z", direction: "out", messageType: "text", senderName: "Eduardo Maia", authorType: "human" },
+          { id: "m4", content: "Lembrar de pedir o currículo", createdAt: "2026-11-30T09:02:00.000Z", direction: "out", messageType: "note", senderName: "Eduardo Maia", authorType: "human" },
+          { id: "m5", content: "Moro na Mooca. Quanto paga?", createdAt: "2026-11-30T09:03:00.000Z", direction: "in", messageType: "text", senderName: "Maria", authorType: "human" },
+        ],
+        hasMore: false, canReply: true, session: { active: true, expiresAt: "2026-12-01T09:03:00.000Z" }, conversaPedida: msgs[1],
+      });
+    }
+    if (url.pathname === "/api/conversations") {
+      let itens = CONVERSAS;
+      const atendente = url.searchParams.get("assignedToId");
+      if (atendente && !ignorarFiltro) itens = itens.filter((c) => c.assignedToId === atendente);
+      if (url.searchParams.get("status") === "OPEN") itens = itens.filter((c) => c.status === "OPEN");
+      const busca = url.searchParams.get("search")?.toLowerCase();
+      if (busca) itens = itens.filter((c) => c.contact.name.toLowerCase().includes(busca) || c.contact.phone.includes(busca));
+      return json(200, { items: itens.slice(0, Number(url.searchParams.get("perPage") ?? 30)), hasMore: false, nextCursor: null });
+    }
+    return json(404, { message: "não encontrado" });
+  });
+  await new Promise<void>((ok) => crm.listen(0, "127.0.0.1", ok));
+  const crmUrl = `http://127.0.0.1:${(crm.address() as AddressInfo).port}`;
+
+  amb = await criarAmbiente({ CRM_DNA_API_URL: crmUrl, CRM_DNA_API_TOKEN: CHAVE });
+  edu = await criarUsuario(amb, "Eduardo Maia", []);
+  ketly = await criarUsuario(amb, "Ketly Carvalho da Silva", []);
+  ze = await criarUsuario(amb, "José Ninguém", []);
+  const integ = await criarIntegracao(amb, SLUG, { ferramentas: FERRAMENTAS, usuarios: [{ id: edu.id }, { id: ketly.id }, { id: ze.id }] });
+  tEdu = (await obterTokens(amb, edu, integ.recurso)).access_token;
+  tKetly = (await obterTokens(amb, ketly, integ.recurso)).access_token;
+  tZe = (await obterTokens(amb, ze, integ.recurso)).access_token;
+  admin = await loginBootstrap(amb);
+});
+after(async () => {
+  await amb?.fechar();
+  await new Promise((ok) => crm?.close(ok));
+});
+
+async function chamar(token: string, ferramenta: string, argumentos: unknown = {}) {
+  const r = await requisicaoInterna(amb, { slug: SLUG, operacao: "executar", token, corpo: { ferramenta, argumentos } });
+  const j = r.json() as any;
+  return { status: r.statusCode, dados: j.data?.structuredContent, erro: j.error?.code as string | undefined, falhou: j.data?.isError === true, texto: j.data?.content?.[0]?.text as string | undefined, corpo: r.body };
+}
+
+test("correspondência de nomes: o nome do CRM contido no do painel, sem acento, primeiro nome igual", () => {
+  assert.equal(nomeCorresponde("Ketly Carvalho", "Ketly Carvalho da Silva"), true);
+  assert.equal(nomeCorresponde("Isabeli", "Isabeli Elias Ferreira Campos"), true);
+  assert.equal(nomeCorresponde("Ana Flavia", "Ana Flávia Pereira de Carvalho"), true);
+  assert.equal(nomeCorresponde("Ketolyn", "Ketolyn Cristina de Paulo Gonçalves"), true);
+  assert.equal(nomeCorresponde("Eduardo Maia", "Eduardha Mendes"), false);
+  assert.equal(nomeCorresponde("Diogo Alves", "Diogo"), false);
+  assert.equal(nomeCorresponde("Ketly Carvalho", "Ketolyn Carvalho"), false);
+});
+
+test("vínculo automático pelo nome e recorte: cada atendente só vê as próprias conversas", async () => {
+  const eu = await chamar(tEdu, "crm_meu_usuario");
+  assert.equal(eu.status, 200, eu.corpo);
+  assert.deepEqual([eu.dados.vinculado, eu.dados.atendente, eu.dados.origem], [true, "Eduardo Maia", "auto"]);
+  assert.equal((await chamar(tKetly, "crm_meu_usuario")).dados.atendente, "Ketly Carvalho");
+
+  const abertas = await chamar(tEdu, "crm_meus_atendimentos", {});
+  assert.deepEqual(abertas.dados.conversas.map((c: any) => c.contato), ["Maria Souza"]);
+  assert.equal(abertas.dados.conversas[0].aguardando_resposta, true);
+  assert.match(abertas.dados.conversas[0].ultima_mensagem, /\[telefone removido\]/);
+  assert.ok(!abertas.corpo.includes("98888-7777") && !abertas.corpo.includes("5511988887777"), "telefone nunca sai");
+  const todas = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
+  assert.deepEqual(todas.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza"]);
+
+  // Mesmo se o CRM ignorar o filtro, o monólito recorta.
+  ignorarFiltro = true;
+  const defesa = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
+  ignorarFiltro = false;
+  assert.deepEqual(defesa.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza"]);
+});
+
+test("conversa do candidato: cronológica, autores corretos, dados mascarados; conversa de outro atendente nunca é lida", async () => {
+  const r = await chamar(tEdu, "crm_conversa_candidato", { busca: "maria" });
+  assert.equal(r.status, 200, r.corpo);
+  assert.equal(r.dados.encontrada, true);
+  assert.deepEqual(r.dados.mensagens.map((m: any) => m.autor), ["candidato", "sistema", "atendente", "nota_interna", "candidato"]);
+  assert.equal(r.dados.mensagens[2].nome, "Eduardo Maia");
+  assert.match(r.dados.mensagens[0].texto, /\[e-mail removido\]/);
+  assert.ok(!r.corpo.includes("maria@exemplo.com"));
+  assert.equal(r.dados.pode_responder, true);
+  assert.equal(r.dados.janela_whatsapp_ate, "2026-12-01T09:03:00.000Z");
+
+  // Paula é atendida pelo Diogo: o Eduardo não acha, nem informando o id da conversa.
+  const alheia = await chamar(tEdu, "crm_conversa_candidato", { busca: "paula" });
+  assert.deepEqual([alheia.dados.encontrada, alheia.dados.opcoes.length, alheia.dados.mensagens.length], [false, 0, 0]);
+  const forcada = await chamar(tEdu, "crm_conversa_candidato", { busca: "paula", id_conversa: "conv-paula" });
+  assert.deepEqual([forcada.dados.encontrada, forcada.dados.mensagens.length], [false, 0]);
+});
+
+test("sem vínculo: colaborador é bloqueado; o administrador corrige o vínculo na tela e o acesso passa a valer", async () => {
+  const bloqueado = await chamar(tZe, "crm_meus_atendimentos", {});
+  assert.equal(bloqueado.falhou, true);
+  assert.match(String(bloqueado.texto), /não está vinculado a um atendente do CRM/);
+  assert.equal(bloqueado.dados, undefined, "nenhum dado sai sem vínculo");
+  assert.equal((await chamar(tZe, "crm_meu_usuario")).dados.vinculado, false);
+
+  const painel = await amb.app.inject({ method: "GET", url: "/api/v1/configuracoes/assistente/crm-vinculos", headers: { cookie: admin } });
+  assert.equal(painel.statusCode, 200, painel.body);
+  const p = painel.json().data;
+  assert.deepEqual(p.atendentes.map((a: any) => a.nome), ["Diogo Alves", "Eduardo Maia", "Ketly Carvalho"], "só humanos (a IA fica de fora)");
+  assert.equal(p.usuarios.find((u: any) => u.id === ze.id).vinculo, null);
+
+  const put = await amb.app.inject({ method: "PUT", url: `/api/v1/configuracoes/assistente/crm-vinculos/${ze.id}`, headers: { cookie: admin, origin: "https://painel.test.local" }, payload: { crm_usuario_id: "u-dio" } });
+  assert.equal(put.statusCode, 200, put.body);
+  const agora = await chamar(tZe, "crm_meus_atendimentos", {});
+  assert.deepEqual(agora.dados.conversas.map((c: any) => c.contato), ["Paula Rocha"]);
+  // Atendente que não existe no CRM é recusado.
+  const ruim = await amb.app.inject({ method: "PUT", url: `/api/v1/configuracoes/assistente/crm-vinculos/${ze.id}`, headers: { cookie: admin, origin: "https://painel.test.local" }, payload: { crm_usuario_id: "u-xxx" } });
+  assert.equal(ruim.statusCode, 422);
+  // Colaborador comum não acessa a administração.
+  assert.equal((await amb.app.inject({ method: "GET", url: "/api/v1/configuracoes/assistente/crm-vinculos", headers: { cookie: edu.cookie } })).statusCode, 403);
+});
+
+test("Acessos: o administrador promove e rebaixa; ninguém tira o próprio admin; o admin do ambiente é protegido", async () => {
+  const patch = (cookie: string, id: string, corpo: Record<string, unknown>) =>
+    amb.app.inject({ method: "PATCH", url: `/api/v1/configuracoes/usuarios/${id}`, headers: { cookie, origin: "https://painel.test.local" }, payload: { ativo: true, paginas: [], ...corpo } });
+  assert.equal((await amb.app.inject({ method: "GET", url: "/api/v1/configuracoes/acessos", headers: { cookie: ketly.cookie } })).statusCode, 403);
+  assert.equal((await patch(admin, ketly.id, { admin: true })).statusCode, 200);
+  const me = await amb.app.inject({ method: "GET", url: "/api/v1/auth/me", headers: { cookie: ketly.cookie } });
+  assert.equal(me.json().data.admin, true);
+  assert.equal((await amb.app.inject({ method: "GET", url: "/api/v1/configuracoes/acessos", headers: { cookie: ketly.cookie } })).statusCode, 200, "agora administra");
+  // A própria Ketly não pode se rebaixar.
+  const proprio = await patch(ketly.cookie, ketly.id, { admin: false });
+  assert.equal(proprio.statusCode, 409);
+  assert.equal(proprio.json().error.code, "PROPRIO_ADMIN");
+  // O admin do ambiente rebaixa a Ketly e mantém as páginas informadas.
+  assert.equal((await patch(admin, ketly.id, { admin: false, paginas: ["vagas"] })).statusCode, 200);
+  const lista = (await amb.app.inject({ method: "GET", url: "/api/v1/configuracoes/acessos", headers: { cookie: admin } })).json().data.usuarios;
+  const k = lista.find((u: any) => u.id === ketly.id);
+  assert.deepEqual([k.admin, k.paginas], [false, ["vagas"]]);
+  const protegido = lista.find((u: any) => u.protegido);
+  assert.ok(protegido, "o admin do ambiente aparece marcado como protegido");
+  assert.equal((await patch(admin, protegido.id, { admin: false })).statusCode, 409);
+});

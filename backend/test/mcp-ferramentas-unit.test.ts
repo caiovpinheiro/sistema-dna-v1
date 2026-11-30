@@ -55,7 +55,7 @@ test("todas as ferramentas: nome estável, descrição em português, somente le
   }
   assert.ok(!todas.some((f) => /sql|query|exec|run/i.test(f.nome)), "ferramenta genérica de execução");
   assert.deepEqual(todas.filter((f) => f.adminOnly).map((f) => f.nome).sort(), ["consultar_metricas_clt", "consultar_metricas_estagio"]);
-  assert.deepEqual(todas.filter((f) => f.consumo === "servico_externo").map((f) => f.nome).sort(), ["buscar_vagas_por_cep", "consultar_compatibilidade_profissional", "consultar_origem_candidatos", "gerar_dossie"]);
+  assert.deepEqual(todas.filter((f) => f.consumo === "servico_externo").map((f) => f.nome).sort(), ["buscar_vagas_por_cep", "consultar_compatibilidade_profissional", "consultar_origem_candidatos", "crm_conversa_candidato", "crm_meu_usuario", "crm_meus_atendimentos", "gerar_dossie"]);
   assert.ok(!todas.some((f) => f.modulo === "financeiro"), "financeiro deve ficar desativado");
 });
 

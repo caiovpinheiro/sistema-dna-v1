@@ -13,6 +13,7 @@ import type { TriagemMatchingService } from "../services/triagem-matching.servic
 import type { TriagemService } from "../services/triagem.service.js";
 import type { VagaService } from "../services/vaga.service.js";
 import type { ConhecimentoService } from "../conhecimento/conhecimento.service.js";
+import type { CrmAtendimentoService } from "../crm-atendimento/servico.js";
 
 /** Serviços e repositories do monólito que as ferramentas podem usar. Nenhuma ferramenta recebe SQL livre. */
 export type ServicosMcp = {
@@ -29,6 +30,8 @@ export type ServicosMcp = {
   matching: TriagemMatchingService;
   dossie: DossieService;
   conhecimento: ConhecimentoService;
+  /** Atendimento no CRM Bwipo (conversas recortadas pelo atendente vinculado). Ausente = ferramentas de CRM indisponíveis. */
+  crmAtendimento?: CrmAtendimentoService;
   /** Origem dos candidatos (cache em memória de 10 min; chama o CRM). */
   origem: (from: string | null, to: string | null) => Promise<{ status: number; body: unknown }>;
 };
