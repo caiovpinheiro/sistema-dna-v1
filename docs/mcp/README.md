@@ -36,7 +36,8 @@ ChatGPT/navegador ─► monólito: listener PÚBLICO /oauth/*, /.well-known/*, 
 | `MCP_OAUTH_CLIENTS` | JSON de clientes pré-cadastrados (`client_id`, `client_secret` opcional, `redirect_uris`). Segredos só no ambiente. |
 | `MCP_OAUTH_REDIRECT_HOSTS` | Lista de hosts permitidos nos redirects (opcional, restringe todos os tipos de cliente). |
 | `MCP_OAUTH_COOKIE_SECRET` | Chave dos cookies do OAuth (padrão: derivada do `JWT_SECRET`). |
-| `MCP_ACCESS_TTL_S` / `MCP_REFRESH_TTL_S` | Validade do access token (3600) e do refresh/grant (30 dias). |
+| `MCP_ACCESS_TTL_S` / `MCP_REFRESH_TTL_S` | Validade do access token (3600) e do refresh token (30 dias; renova a cada uso, então só vence sem uso). |
+| `MCP_CONEXAO_TTL_S` | Prazo máximo de uma conexão em uso, mesmo renovando sempre (padrão 1 ano). Depois dele, nova autorização. |
 | `MCP_RATE_USUARIO_POR_MIN` | Chamadas por minuto por usuário e integração (120). |
 | `MCP_OAUTH_RATE_POR_MIN` | Limite por IP em `/oauth/token`, `/oauth/revoke` e `/oauth/register` (30). |
 
@@ -50,7 +51,8 @@ Segredos gerados com `openssl rand -base64 48`; ficam só nas variáveis do Easy
 - Resposta de autorização com `iss` (RFC 9207). Metadados em `/.well-known/oauth-authorization-server`.
 - Códigos e refresh tokens de uso único, com consumo atômico no banco; reuso revoga o grant inteiro. Refresh com rotação. Revogação em `/oauth/revoke` (RFC 7009).
 - Segredos (códigos, tokens, sessões) ficam só como SHA-256 em `dna_work.mcp_oauth_registro`.
-- Consentimento no painel: `GET /api/v1/mcp/interacao/:uid` e `POST .../decisao` (sessão do painel + `Origin`). Só usuário real, ativo e vinculado; o `bootstrap-admin` nunca autoriza.
+- Consentimento no painel: `GET /api/v1/mcp/interacao/:uid` e `POST .../decisao` (sessão do painel + `Origin`). Só usuário real, ativo e vinculado. O administrador do ambiente autoriza depois de entrar pelo menos uma vez (ganha linha em `app_usuario`); sessão antiga `bootstrap-admin` não autoriza.
+- Conexão persistente: código, access token e refresh token **não** ficam presos à sessão de login do navegador (`expiresWithSession: false`). A conexão do ChatGPT sobrevive ao fim da sessão e ao logout no painel; só cai sem uso por `MCP_REFRESH_TTL_S`, depois de `MCP_CONEXAO_TTL_S`, ou ao revogar/desvincular/desativar o usuário (conferido a cada chamada).
 
 ## Contrato interno v1 (gateway → monólito)
 

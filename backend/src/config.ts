@@ -111,6 +111,8 @@ const envSchema = z.object({
   MCP_OAUTH_RATE_POR_MIN: z.coerce.number().int().min(1).max(10_000).default(30),
   MCP_ACCESS_TTL_S: z.coerce.number().int().min(60).max(86_400).default(3_600),
   MCP_REFRESH_TTL_S: z.coerce.number().int().min(3_600).max(7_776_000).default(2_592_000),
+  // Prazo máximo de uma conexão MCP em uso (ex.: ChatGPT), mesmo renovando sempre. Sem uso, ela cai antes, no prazo do refresh.
+  MCP_CONEXAO_TTL_S: z.coerce.number().int().min(86_400).max(63_072_000).default(31_536_000),
   // Tempo máximo de uma ferramenta (ms). Estourou: resposta de erro controlada e auditoria.
   MCP_FERRAMENTA_TIMEOUT_MS: z.coerce.number().int().min(100).max(120_000).default(20_000),
   // Manutenção (limpeza) — executada por UMA réplica por vez (trava no banco).

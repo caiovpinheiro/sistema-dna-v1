@@ -163,13 +163,20 @@ export function criarProvider(db: Pool, config: AppConfig, mcp: McpConfig, chave
       AccessToken: config.MCP_ACCESS_TTL_S,
       AuthorizationCode: 60,
       RefreshToken: config.MCP_REFRESH_TTL_S,
-      Grant: config.MCP_REFRESH_TTL_S,
+      // A autorização vale pelo prazo máximo da conexão; o refresh token ganha novo prazo a cada renovação (rotação).
+      // Assim a conexão em uso não cai todo mês; sem uso por MCP_REFRESH_TTL_S, o refresh vence e pede nova autorização.
+      Grant: Math.max(config.MCP_CONEXAO_TTL_S, config.MCP_REFRESH_TTL_S),
       Interaction: 600,
       Session: 600,
       IdToken: 60,
     },
     rotateRefreshToken: true,
     issueRefreshToken: async (_ctx, client) => client.grantTypeAllowed("refresh_token"),
+    // Conexão de longa duração (ChatGPT): código, token de acesso e refresh token NÃO ficam presos à sessão de login do
+    // navegador (que dura 10 min). Sem isto, o padrão do oidc-provider (sem offline_access = preso à sessão) derrubava a
+    // conexão minutos depois e forçava nova autorização. A permissão continua conferida a cada chamada (usuário ativo,
+    // vínculo com a integração, escopo), e revogar no painel continua cortando o acesso na hora.
+    expiresWithSession: async () => false,
     // Conta = usuário real, ativo, do painel. O administrador do ambiente existe aqui depois do primeiro login (linha espelho); sessão antiga "bootstrap-admin" não.
     findAccount: async (_ctx, id) => {
       const { rows } = await db.query("SELECT 1 FROM dna_work.app_usuario WHERE id::text = $1 AND ativo = true", [id]);
