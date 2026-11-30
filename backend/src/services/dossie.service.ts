@@ -4,14 +4,59 @@ import { AppError } from "../lib/errors.js";
 import type { CurriculoPreparado } from "../lib/curriculo/arquivo.js";
 import { PROMPT_DOSSIE_CLT, PROMPT_DOSSIE_ESTAGIO } from "../lib/dossie/prompts.js";
 import { crmRequest, CrmApiError } from "../origem/crm-dna.js";
-import { horarioDoEspelho, localDaEmpresa } from "./triagem.service.js";
+import { enderecoDaEmpresa, horarioDoEspelho, localDaEmpresa } from "./triagem.service.js";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 export type CrmFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 export type TipoDossie = "CLT" | "Estágio";
 
-export type VagaDossie = { id: string; cargo: string; empresa: string; tipo: TipoDossie; local: string };
+export type VagaDossie = {
+  id: string;
+  cargo: string;
+  empresa: string;
+  tipo: TipoDossie;
+  local: string;
+  endereco: string;
+  /** Detalhes para o seletor de vagas (só os que existem no cadastro; null quando não há). */
+  detalhes?: DetalhesVaga;
+};
+
+export type DetalhesVaga = {
+  /** Código curto da vaga no cadastro (dna_work.vaga.codigo). */
+  codigo: string | null;
+  razaoSocial: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+  turno: string | null;
+  horario: string | null;
+  salario: number | null;
+  beneficios: string | null;
+  escolaridade: string | null;
+  posicoes: number | null;
+  disponiveis: number | null;
+};
+
+/** "Bairro - Cidade / UF" (public.empresa.local) em partes; o que faltar vira null. */
+export function partesDoLocal(local: string | null | undefined) {
+  const limpo = String(local ?? "").replace(/\s+/g, " ").trim();
+  const [bairro = "", resto = ""] = limpo.includes(" - ") ? [limpo.slice(0, limpo.indexOf(" - ")), limpo.slice(limpo.indexOf(" - ") + 3)] : ["", limpo];
+  const [cidade = "", uf = ""] = resto.split("/").map((parte) => parte.trim());
+  return { bairro: bairro.trim() || null, cidade: cidade || null, uf: uf.toUpperCase() || null };
+}
+
+type ExtraVaga = {
+  id: string;
+  turno: string | null;
+  salario: string | number | null;
+  beneficios: string | null;
+  razao_social: string | null;
+  codigo?: string | null;
+  posicoes?: number | null;
+  ocupadas?: number | null;
+  escolaridade_nome?: string | null;
+};
 
 export type NegocioCrm = {
   id: string;
@@ -32,7 +77,8 @@ export type CandidatoDados = {
   telefone: number | null;
   resumo_cv: string | null;
   nome: string | null;
-  cep: number | null;
+  /** 8 dígitos, já com o zero da frente (no banco o CEP é numérico e 01310-100 vira 1310100). */
+  cep: string | null;
   sexo: string | null;
   escolaridade: string | null;
   turno: string | null;
@@ -72,7 +118,8 @@ export type Dossie = {
  * atual na frente; depois as linhas são juntadas campo a campo (vale o primeiro valor preenchido).
  */
 const SQL_CANDIDATO = `SELECT id::int AS id, created_at, "dealId", telefone::float8 AS telefone, resumo_cv, nome,
-  cep::float8 AS cep, sexo, escolaridade, turno, idade, tipo_de_vaga,
+  -- O CEP é guardado como número: 01310-100 vira 1310100. Volta para 8 dígitos com o zero da frente.
+  lpad(nullif(regexp_replace(split_part(cep::text, '.', 1), '\\D', '', 'g'), ''), 8, '0') AS cep, sexo, escolaridade, turno, idade, tipo_de_vaga,
   "teste comportamental", info_conducoes, descricao_vaga, id_vaga_escolhida,
   id_empresa, resumo_entrevista
 FROM public.candidatos_dados
@@ -93,7 +140,30 @@ const CAMPOS_CRM: Array<[string, keyof CandidatoDados]> = [
   ["teste_de_perfil_disc", "teste comportamental"],
   ["resumo_da_entrevista", "resumo_entrevista"],
   ["id_vaga_escolhida", "id_vaga_escolhida"],
+  ["cep", "cep"],
 ];
+
+/** CEP com 8 dígitos (repõe o zero da frente que o número perde), ou null. */
+export function cepDaPessoa(valor: unknown): string | null {
+  const numeros = String(valor ?? "").split(".")[0].replace(/\D/g, "");
+  if (numeros.length < 7 || numeros.length > 8) return null;
+  const cep = numeros.padStart(8, "0");
+  return /^0+$/.test(cep) ? null : cep;
+}
+
+/** "Bairro, Cidade/UF" do CEP pelo ViaCEP (null se não achar). É o "reside em" do dossiê. */
+export async function bairroCidadeDoCep(cep: string, fetcher: FetchLike = fetch): Promise<string | null> {
+  try {
+    const resposta = await fetcher(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(4000), headers: { Accept: "application/json" } });
+    if (!resposta.ok) return null;
+    const corpo = await resposta.json() as { erro?: unknown; bairro?: string; localidade?: string; uf?: string };
+    if (!corpo || corpo.erro) return null;
+    const cidade = [texto(corpo.localidade), texto(corpo.uf)].filter(Boolean).join("/");
+    return [texto(corpo.bairro), cidade].filter(Boolean).join(", ") || null;
+  } catch {
+    return null;
+  }
+}
 
 function vazio(valor: unknown) {
   return valor == null || (typeof valor === "string" && !valor.trim());
@@ -154,6 +224,10 @@ type LinhaVaga = {
   cargo_requisitos: string | null;
   nome_fantasia: string | null;
   local: string | null;
+  logradouro?: string | null;
+  numero?: string | null;
+  complemento?: string | null;
+  empresa_cep?: string | null;
   empresa_id: string | null;
 };
 
@@ -283,7 +357,7 @@ function erroDoCrm(error: unknown): AppError {
 export class DossieService {
   constructor(
     private readonly db: Pool,
-    private readonly config: Pick<AppConfig, "OPENAI_API_KEY" | "OPENAI_API_URL" | "LUNA_MODEL" | "LUNA_TIMEOUT_MS">,
+    private readonly config: Pick<AppConfig, "OPENAI_API_KEY" | "OPENAI_API_URL" | "LUNA_MODEL" | "LUNA_TIMEOUT_MS"> & Partial<Pick<AppConfig, "CONTRATACAO_STATUS_ATIVO">>,
     private readonly crm: CrmFn = crmRequest,
     private readonly fetcher: FetchLike = fetch,
     private readonly agora: () => Date = () => new Date(),
@@ -301,7 +375,7 @@ export class DossieService {
     const filtro = id ? "WHERE v.id::text = $1" : "";
     const completa = `
       SELECT v.id::text AS id, v.cargo, v.tipo_vaga, v.atividades, v.descricao, v.requisitos, v.horario,
-             c.descricao AS cargo_descricao, c.requisitos AS cargo_requisitos, e.nome_fantasia, e.local, v.empresa_id::text AS empresa_id
+             c.descricao AS cargo_descricao, c.requisitos AS cargo_requisitos, e.nome_fantasia, e.local, e.logradouro, e.numero, e.complemento, coalesce(e.cep, v.cep) AS empresa_cep, v.empresa_id::text AS empresa_id
       FROM public.vaga v
       LEFT JOIN public.empresa e ON e.id = v.empresa_id
       LEFT JOIN public.cargo c ON c.id = v.cargo_id
@@ -309,7 +383,7 @@ export class DossieService {
       ORDER BY v.cargo, e.nome_fantasia`;
     const basica = `
       SELECT v.id::text AS id, v.cargo, v.tipo_vaga, v.atividades, NULL::text AS descricao, NULL::text AS requisitos, v.horario,
-             NULL::text AS cargo_descricao, NULL::text AS cargo_requisitos, e.nome_fantasia, e.local, v.empresa_id::text AS empresa_id
+             NULL::text AS cargo_descricao, NULL::text AS cargo_requisitos, e.nome_fantasia, e.local, e.logradouro, e.numero, e.complemento, coalesce(e.cep, v.cep) AS empresa_cep, v.empresa_id::text AS empresa_id
       FROM public.vaga v
       LEFT JOIN public.empresa e ON e.id = v.empresa_id
       ${filtro}
@@ -324,15 +398,64 @@ export class DossieService {
     }
   }
 
+  /**
+   * Detalhes das vagas para o seletor: turno, salário, benefícios, razão social e, do cadastro, código, posições
+   * (menos as contratações ativas) e o nome da escolaridade. Banco sem alguma coluna/tabela cai para menos campos;
+   * nunca derruba a lista.
+   */
+  private async extrasDasVagas(): Promise<Map<string, ExtraVaga>> {
+    const completa = `
+      SELECT v.id::text AS id, v.turno, v.salario, v.beneficios, e.razao_social,
+             dv.codigo, dv.quantidade_posicoes AS posicoes, f.valor AS escolaridade_nome,
+             (SELECT count(*)::int FROM dna_work.conratacaovaga c WHERE c.id_vaga = dv.id_vaga AND c.status = $1) AS ocupadas
+      FROM public.vaga v
+      LEFT JOIN public.empresa e ON e.id = v.empresa_id
+      LEFT JOIN dna_work.vaga dv ON dv.id_vaga = v.id::text
+      LEFT JOIN dna_work.flex f ON f.id_flex::text = v.escolaridade AND f.tipo::text = '2'`;
+    const basica = `
+      SELECT v.id::text AS id, v.turno, v.salario, v.beneficios, e.razao_social
+      FROM public.vaga v
+      LEFT JOIN public.empresa e ON e.id = v.empresa_id`;
+    for (const [sql, params] of [[completa, [this.config.CONTRATACAO_STATUS_ATIVO ?? 1]], [basica, []]] as const) {
+      try {
+        const { rows } = await this.db.query<ExtraVaga>(sql, [...params]);
+        return new Map(rows.map((linha) => [linha.id, linha]));
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code !== "42703" && code !== "42P01" && code !== "42883") throw error;
+      }
+    }
+    return new Map();
+  }
+
   /** Vagas abertas do sistema (public.vaga só guarda as abertas; o sync tira as fechadas). */
   async listarVagas(): Promise<VagaDossie[]> {
-    return (await this.linhasDeVaga()).map((linha) => ({
-      id: linha.id,
-      cargo: texto(linha.cargo) ?? "Vaga",
-      empresa: texto(linha.nome_fantasia) ?? "",
-      tipo: tipoDaVaga(linha.tipo_vaga),
-      local: localDaEmpresa(linha.local),
-    }));
+    const [linhas, extras] = await Promise.all([this.linhasDeVaga(), this.extrasDasVagas()]);
+    return linhas.map((linha) => {
+      const extra = extras.get(linha.id);
+      const salario = Number(extra?.salario);
+      const posicoes = extra?.posicoes != null && Number(extra.posicoes) > 0 ? Number(extra.posicoes) : null;
+      return {
+        id: linha.id,
+        cargo: texto(linha.cargo) ?? "Vaga",
+        empresa: texto(linha.nome_fantasia) ?? "",
+        tipo: tipoDaVaga(linha.tipo_vaga),
+        local: localDaEmpresa(linha.local),
+        endereco: enderecoDaEmpresa({ logradouro: linha.logradouro, numero: linha.numero, complemento: linha.complemento, cep: linha.empresa_cep }),
+        detalhes: {
+          codigo: texto(extra?.codigo),
+          razaoSocial: texto(extra?.razao_social),
+          ...partesDoLocal(linha.local),
+          turno: texto(extra?.turno),
+          horario: texto(horarioDoEspelho(linha.horario)),
+          salario: Number.isFinite(salario) && salario > 0 ? salario : null,
+          beneficios: texto(extra?.beneficios),
+          escolaridade: texto(extra?.escolaridade_nome),
+          posicoes,
+          disponiveis: posicoes != null && extra?.ocupadas != null ? Math.max(0, posicoes - Number(extra.ocupadas)) : null,
+        },
+      };
+    });
   }
 
   /** Linhas de candidatos_dados do negócio e do telefone, juntas. Banco sem a tabela responde null, sem derrubar a tela. */
@@ -411,7 +534,10 @@ export class DossieService {
     const candidato = negocio ? await this.candidatoCompleto(negocio.id, negocio.telefone ?? input.telefone) : null;
     // Vaga do campo id_vaga_escolhida do negócio: a tela já deixa selecionada.
     const vagaEscolhidaId = candidato ? await this.vagaDoId(candidato.id_vaga_escolhida) : null;
-    return { negocios, negocio, candidato, vagaEscolhidaId, idVagaCrm: texto(candidato?.id_vaga_escolhida) };
+    // Onde a pessoa mora, pelo CEP do cadastro (ou do CRM): a tela mostra e o dossiê usa no "reside em".
+    const cep = cepDaPessoa(candidato?.cep);
+    const bairroCidade = cep ? await bairroCidadeDoCep(cep, this.fetcher) : null;
+    return { negocios, negocio, candidato, vagaEscolhidaId, idVagaCrm: texto(candidato?.id_vaga_escolhida), pessoa: { cep, bairroCidade } };
   }
 
   private exigirChave() {
@@ -478,6 +604,12 @@ export class DossieService {
     // Texto colado/DOCX entra como resumo_cv; PDF e imagem vão anexados e substituem o resumo_cv do banco.
     const resumoCv = enviado?.tipo === "texto" ? enviado.texto : enviado ? null : undefined;
     const dados = montarDadosDoCandidato({ linha, vaga: linhaVaga, manual: input.manual, resumoCv });
+    // Sem bairro/cidade digitado, usa o do CEP da pessoa (o CEP em si não vai para a IA).
+    if (!texto(dados.bairro_cidade)) {
+      const cep = cepDaPessoa(linha?.cep);
+      const bairroCidade = cep ? await bairroCidadeDoCep(cep, this.fetcher) : null;
+      if (bairroCidade) dados.bairro_cidade = bairroCidade;
+    }
     if (!texto(dados.nome)) throw new AppError(422, "SEM_NOME", "Informe o nome do candidato ou busque o negócio no CRM.");
     const origemCurriculo: Dossie["curriculo"] = enviado ? "enviado" : texto(dados.resumo_cv) ? "banco" : "nenhum";
     if (origemCurriculo === "nenhum") throw new AppError(422, "SEM_CURRICULO", "Envie o currículo do candidato para gerar o dossiê.");
@@ -495,7 +627,8 @@ export class DossieService {
       tipo,
       modelo: this.modelo,
       curriculo: origemCurriculo,
-      vaga: { id: linhaVaga.id, cargo: texto(linhaVaga.cargo) ?? "Vaga", empresa: texto(linhaVaga.nome_fantasia) ?? "", tipo, local: localDaEmpresa(linhaVaga.local) },
+      vaga: { id: linhaVaga.id, cargo: texto(linhaVaga.cargo) ?? "Vaga", empresa: texto(linhaVaga.nome_fantasia) ?? "", tipo, local: localDaEmpresa(linhaVaga.local),
+        endereco: enderecoDaEmpresa({ logradouro: linhaVaga.logradouro, numero: linhaVaga.numero, complemento: linhaVaga.complemento, cep: linhaVaga.empresa_cep }) },
     };
   }
 

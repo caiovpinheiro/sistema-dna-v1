@@ -46,6 +46,8 @@ export class AcessoService {
       ...usuario,
       paginas: comoLista(usuario.paginas),
       admin: usuario.admin || usuario.email.toLowerCase() === this.config.ADMIN_EMAIL.toLowerCase(),
+      // Administrador do ambiente (ADMIN_EMAIL): não pode ser rebaixado nem apagado pela tela.
+      protegido: usuario.email.toLowerCase() === this.config.ADMIN_EMAIL.toLowerCase(),
     }));
     return {
       total: marcados.length,
@@ -112,31 +114,43 @@ export class AcessoService {
     return this.listar();
   }
 
-  async salvar(id: string, input: { ativo: boolean; paginas: string[]; senha?: string }) {
+  /**
+   * Salva acesso, senha e perfil. `admin` promove ou rebaixa (o administrador do ambiente é protegido; ninguém tira o próprio admin).
+   * Administrador usa todas as páginas; as páginas marcadas ficam guardadas para se um dia voltar a ser usuário comum.
+   */
+  async salvar(id: string, input: { ativo: boolean; paginas: string[]; senha?: string; admin?: boolean }, quemPede?: { sub: string; email: string }) {
     const usuario = await one<{ id: string; email: string; admin: boolean }>(this.db, `
       SELECT id, email, admin FROM dna_work.app_usuario WHERE id = $1
     `, [id]);
     if (!usuario) throw new AppError(404, "USUARIO_NAO_ENCONTRADO", "Usuário não encontrado.");
-    const admin = usuario.admin || usuario.email.toLowerCase() === this.config.ADMIN_EMAIL.toLowerCase();
+    const protegido = usuario.email.toLowerCase() === this.config.ADMIN_EMAIL.toLowerCase();
     const senha = input.senha?.trim();
     if (senha && senha.length < 8) throw new AppError(422, "SENHA_CURTA", "A senha precisa ter pelo menos 8 caracteres.");
-    if (admin && !senha) throw new AppError(409, "ADMIN_PROTEGIDO", "O administrador mantém acesso a todas as páginas.");
     const senhaHash = senha ? await hash(senha) : null;
-    if (admin) {
+    if (protegido) {
+      if (input.admin === false) throw new AppError(409, "ADMIN_PROTEGIDO", "O administrador do ambiente não pode ser rebaixado.");
+      if (!senhaHash) throw new AppError(409, "ADMIN_PROTEGIDO", "O administrador mantém acesso a todas as páginas.");
       await this.db.query("UPDATE dna_work.app_usuario SET senha_hash = $2 WHERE id = $1", [id, senhaHash]);
       return this.listar();
+    }
+    const admin = input.admin ?? usuario.admin;
+    const ehOProprio = quemPede && (usuario.id === quemPede.sub || usuario.email.toLowerCase() === quemPede.email.toLowerCase());
+    if (usuario.admin && !admin && ehOProprio) {
+      throw new AppError(409, "PROPRIO_ADMIN", "Você não pode tirar o seu próprio acesso de administrador.");
     }
     const paginas = [...new Set(input.paginas.filter((pagina) => IDS_PAGINA.has(pagina)))];
     const client = await this.db.connect();
     try {
       await client.query("BEGIN");
       await client.query(
-        "UPDATE dna_work.app_usuario SET ativo = $2, senha_hash = COALESCE($3, senha_hash) WHERE id = $1",
-        [id, input.ativo, senhaHash],
+        "UPDATE dna_work.app_usuario SET ativo = $2, admin = $3, senha_hash = COALESCE($4, senha_hash) WHERE id = $1",
+        [id, admin ? true : input.ativo, admin, senhaHash],
       );
-      await client.query("DELETE FROM dna_work.app_usuario_pagina WHERE id_usuario = $1", [id]);
-      for (const pagina of paginas) {
-        await client.query("INSERT INTO dna_work.app_usuario_pagina (id_usuario, pagina) VALUES ($1, $2)", [id, pagina]);
+      if (!admin) {
+        await client.query("DELETE FROM dna_work.app_usuario_pagina WHERE id_usuario = $1", [id]);
+        for (const pagina of paginas) {
+          await client.query("INSERT INTO dna_work.app_usuario_pagina (id_usuario, pagina) VALUES ($1, $2)", [id, pagina]);
+        }
       }
       await client.query("COMMIT");
     } catch (error) {

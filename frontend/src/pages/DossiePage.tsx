@@ -1,12 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ClipboardCopy, FileText, Loader2, Phone, Save, Search, Sparkles, Upload, X } from "lucide-react";
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Alerta, CabecalhoPagina } from "@/components/pagina";
 import { Button, Card, Field, Input, Select, Textarea, cn } from "@/components/ui";
 import { api } from "@/lib/api";
-import { combinaBusca } from "@/components/busca-opcao";
+import { SeletorVagaDossie, type VagaSeletor } from "@/components/seletor-vaga-dossie";
 
-type Vaga = { id: string; cargo: string; empresa: string; tipo: "CLT" | "Estágio"; local: string };
+type Vaga = VagaSeletor;
 
 type Negocio = {
   id: string;
@@ -33,7 +33,13 @@ type CandidatoDados = {
   descricao_vaga: string | null;
 };
 
-type Busca = { negocios: Negocio[]; negocio: Negocio | null; candidato: CandidatoDados | null; vagaEscolhidaId: string | null; idVagaCrm: string | null };
+/** Onde a pessoa mora, pelo CEP do cadastro (ou do CRM). */
+type Pessoa = { cep: string | null; bairroCidade: string | null };
+type Busca = { negocios: Negocio[]; negocio: Negocio | null; candidato: CandidatoDados | null; vagaEscolhidaId: string | null; idVagaCrm: string | null; pessoa?: Pessoa };
+
+function cepFormatado(cep: string) {
+  return `${cep.slice(0, 5)}-${cep.slice(5)}`;
+}
 type Manual = { nome: string; idade: string; escolaridade: string; turno: string; bairroCidade: string };
 type Resultado = { dossie: string; tipo: "CLT" | "Estágio"; modelo: string; vaga: Vaga; curriculo: "enviado" | "banco" | "nenhum" };
 
@@ -57,10 +63,6 @@ function mascaraTelefone(valor: string) {
   if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
   if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
   return d;
-}
-
-function semAcento(texto: string) {
-  return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
 function Passo({ numero, titulo, texto, children }: { numero: number; titulo: string; texto?: string; children: React.ReactNode }) {
@@ -87,7 +89,7 @@ function Indicador({ ativo, children }: { ativo: boolean; children: React.ReactN
 }
 
 /** Dados do negócio e da linha de candidatos_dados que vão para o dossiê. */
-function ResumoCandidato({ negocio, candidato }: { negocio: Negocio; candidato: CandidatoDados | null }) {
+function ResumoCandidato({ negocio, candidato, pessoa }: { negocio: Negocio; candidato: CandidatoDados | null; pessoa?: Pessoa }) {
   return (
     <div className="grid gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
       <p>
@@ -101,6 +103,13 @@ function ResumoCandidato({ negocio, candidato }: { negocio: Negocio; candidato: 
           <p>
             Cadastro: {[candidato.nome, candidato.idade != null && candidato.idade !== "" ? `${candidato.idade} anos` : null, candidato.escolaridade, candidato.turno ? `turno ${candidato.turno}` : null].filter(Boolean).join(" · ") || "sem dados cadastrais"}
           </p>
+          {pessoa?.cep && pessoa.bairroCidade ? (
+            <p>Mora em: {pessoa.bairroCidade} (CEP {cepFormatado(pessoa.cep)})</p>
+          ) : pessoa?.cep ? (
+            <p className="text-amber-800">O CEP {cepFormatado(pessoa.cep)} não foi encontrado no ViaCEP. Preencha "Bairro e cidade" abaixo para o dossiê dizer onde a pessoa mora.</p>
+          ) : (
+            <p className="text-amber-800">Sem CEP no cadastro nem no CRM. Preencha "Bairro e cidade" abaixo para o dossiê dizer onde a pessoa mora.</p>
+          )}
           <div className="flex flex-wrap gap-1.5">
             <Indicador ativo={Boolean(candidato.resumo_cv)}>Resumo do CV</Indicador>
             <Indicador ativo={Boolean(candidato["teste comportamental"])}>Teste comportamental</Indicador>
@@ -120,7 +129,6 @@ export function DossiePage() {
   const [telefone, setTelefone] = useState("");
   const [busca, setBusca] = useState<Busca | null>(null);
   const [dealId, setDealId] = useState("");
-  const [filtroVaga, setFiltroVaga] = useState("");
   const [vagaId, setVagaId] = useState("");
   const [arquivo, setArquivo] = useState<File | null>(null);
   const [colado, setColado] = useState("");
@@ -142,11 +150,6 @@ export function DossiePage() {
   });
 
   const listaVagas = vagas.data?.data ?? [];
-  const vagasFiltradas = useMemo(() => {
-    const termo = semAcento(filtroVaga.trim());
-    if (!termo) return listaVagas;
-    return listaVagas.filter((vaga) => combinaBusca(`${vaga.cargo} ${vaga.empresa} ${vaga.local} ${vaga.tipo}`, termo) || vaga.id === vagaId);
-  }, [listaVagas, filtroVaga, vagaId]);
   const vagaEscolhida = listaVagas.find((vaga) => vaga.id === vagaId) ?? null;
 
   const buscaCrm = useMutation({
@@ -160,7 +163,6 @@ export function DossiePage() {
       // Vaga do campo id_vaga_escolhida do negócio já vem marcada; o operador pode trocar.
       if (resposta.data.vagaEscolhidaId) {
         setVagaId(resposta.data.vagaEscolhidaId);
-        setFiltroVaga("");
       }
       setManual(MANUAL_VAZIO);
       setDossie("");
@@ -279,7 +281,7 @@ export function DossiePage() {
                         </Select>
                       </Field>
                     ) : null}
-                    {busca.negocio ? <ResumoCandidato negocio={busca.negocio} candidato={candidato} /> : null}
+                    {busca.negocio ? <ResumoCandidato negocio={busca.negocio} candidato={candidato} pessoa={busca.pessoa} /> : null}
                     <button type="button" className="flex w-fit items-center gap-1 text-xs font-semibold text-slate-500 hover:text-rose-600" onClick={limparNegocio}>
                       <X size={13} /> Não usar o CRM
                     </button>
@@ -289,15 +291,7 @@ export function DossiePage() {
             </Passo>
 
             <Passo numero={2} titulo="Vaga escolhida" texto="Vagas abertas no sistema. Vaga de estágio usa o modelo de dossiê de estágio; as demais, o de CLT.">
-              <Input autoComplete="off" placeholder="Filtrar por cargo, empresa ou bairro" value={filtroVaga} onChange={(event) => setFiltroVaga(event.target.value)} />
-              <Select value={vagaId} onChange={(event) => setVagaId(event.target.value)} disabled={vagas.isLoading}>
-                <option value="">{vagas.isLoading ? "Carregando vagas…" : `Selecione (${vagasFiltradas.length} ${vagasFiltradas.length === 1 ? "vaga" : "vagas"})`}</option>
-                {vagasFiltradas.map((vaga) => (
-                  <option key={vaga.id} value={vaga.id}>
-                    {vaga.cargo} · {vaga.empresa || "Empresa sem nome"} · {vaga.tipo}{vaga.local ? ` · ${vaga.local}` : ""}
-                  </option>
-                ))}
-              </Select>
+              <SeletorVagaDossie vagas={listaVagas} carregando={vagas.isLoading} vagaId={vagaId} onSelecionar={setVagaId} />
               {vagas.isError ? <Alerta>{vagas.error.message}</Alerta> : null}
               {busca?.idVagaCrm && !busca.vagaEscolhidaId ? (
                 <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">A vaga escolhida no CRM ({busca.idVagaCrm}) não está entre as vagas abertas. Escolha a vaga na lista.</p>
@@ -339,7 +333,7 @@ export function DossiePage() {
                   <Input placeholder={candidato?.turno ?? "Ex.: manhã"} value={manual.turno} onChange={(event) => setManual({ ...manual, turno: event.target.value })} />
                 </Field>
                 <Field label="Bairro e cidade">
-                  <Input placeholder="Ex.: Mooca, São Paulo" value={manual.bairroCidade} onChange={(event) => setManual({ ...manual, bairroCidade: event.target.value })} />
+                  <Input placeholder={busca?.pessoa?.bairroCidade ?? "Ex.: Mooca, São Paulo"} value={manual.bairroCidade} onChange={(event) => setManual({ ...manual, bairroCidade: event.target.value })} />
                 </Field>
               </div>
             </Passo>

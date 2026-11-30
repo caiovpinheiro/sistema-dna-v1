@@ -1,6 +1,6 @@
 # Agente — Login
 
-> Última revisão: 2026-11-12 (commit 5f1e2d0)
+> Última revisão: 2026-11-28 (administrador do ambiente ganha linha espelho em app_usuario para usar o MCP); limite de pedidos por pessoa atrás do proxy; parâmetro next
 
 ## Para que serve
 
@@ -50,7 +50,7 @@ Variáveis de ambiente (só nomes): `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD
 ## Regras e comportamentos importantes
 
 - Login (`routes/index.ts` ~87-104): e-mail é `trim().toLowerCase()`. Se existe usuário em `app_usuario` com esse e-mail, só vale a senha dele e só se `ativo = true`. O administrador do ambiente (`ADMIN_EMAIL` + senha do ambiente) só entra se **não** existir linha em `app_usuario` com esse e-mail; aí o JWT recebe `sub = "bootstrap-admin"`.
-- Erro de credencial: 401 `CREDENCIAIS_INVALIDAS` "E-mail ou senha inválidos." Limite de 10 tentativas por minuto nessa rota (429 `MUITAS_REQUISICOES`); limite global de 300/min.
+- Erro de credencial: 401 `CREDENCIAIS_INVALIDAS` "E-mail ou senha inválidos." Limite de 10 tentativas por minuto nessa rota (429 `MUITAS_REQUISICOES`); limite global de 300/min por IP, só nas rotas `/api/` (arquivos da tela não contam). O IP real vem do X-Forwarded-For do proxy do Easypanel (`trustProxy` só para rede interna, `CONFIAR_NO_PROXY` em `backend/src/app.ts`); sem isso a equipe inteira dividia um único limite e recebia "Muitas tentativas".
 - Todo JWT sai com `role: "admin"`; `authenticate` recusa outro role (403). A permissão real **não** está no token: `daSessao` consulta o banco a cada requisição, então desativar ou trocar páginas vale na hora, sem novo login.
 - `daSessao` (`acesso.service.ts:20-33`): `sub = "bootstrap-admin"` ou e-mail igual a `ADMIN_EMAIL` → admin com todas as páginas; usuário inexistente ou inativo → sem páginas; `admin = true` → todas; senão as páginas de `app_usuario_pagina`.
 - Cookie: `dnawork_session`, httpOnly, `sameSite=lax`, `path=/`, `secure` conforme `COOKIE_SECURE`, validade `SESSAO_HORAS` horas (igual à do JWT) (`plugins/auth.ts:55-63`).
@@ -67,7 +67,7 @@ Variáveis de ambiente (só nomes): `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD
 - Rota pública nova (webhook) precisa entrar na lista do hook em `app.ts`, senão recebe 401.
 - `logout()` faz `await api(...)` sem `try`: se a sessão já expirou, a API devolve 401, `api()` lança erro e o redirecionamento para `/login` não acontece (o usuário só vê o erro). Mudar com cuidado.
 - `/auth/logout` não está na lista pública, então exige cookie válido.
-- Se alguém criar em `app_usuario` uma linha com o mesmo e-mail de `ADMIN_EMAIL`, a senha do ambiente deixa de funcionar para esse e-mail.
+- No primeiro login do administrador do ambiente, `garantirAdminEspelho` (`routes/index.ts`) cria/atualiza a linha dele em `app_usuario` (`ativo`, `admin`, `senha_hash` reservada que nunca autentica) e o JWT passa a ter o id dessa linha em `sub`. Assim o MCP (vínculo, consentimento, auditoria) o trata como usuário real. A senha do ambiente vale sempre para o e-mail do administrador; se a linha não puder ser criada, o `sub` continua `bootstrap-admin`. Sessões antigas com `bootstrap-admin` precisam sair e entrar de novo para usar o MCP.
 - O log do Fastify redige `cookie`, `authorization` e `req.body.password`; não registre o corpo do login em outro lugar.
 - Os testes sobem o app com `ADMIN_EMAIL`/`ADMIN_PASSWORD` próprios de teste; mudar a lógica de bootstrap quebra `escopo.test.ts`.
 
@@ -77,3 +77,8 @@ Variáveis de ambiente (só nomes): `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD
 - Com um usuário sem a página `painel`, conferir que o menu começa por Triagem e que `/` mostra "Você não tem acesso".
 - Testes: `backend/test/escopo.test.ts` (login do admin, 401 sem cookie, 401 com senha errada, `/auth/me`), `backend/test/triagem-rotas.test.ts` (rotas exigem login e a página `triagem`).
 - Comandos: `npm test -w backend`, `npm run lint -w backend`, `npm run lint -w frontend`. Para gerar hash de senha do admin: `npm run hash-password`.
+
+
+## Retorno após o login (`?next=`)
+
+`/login?next=/caminho` volta para esse caminho depois de entrar. Só vale caminho interno que começa com `/`; `//` e endereços externos são ignorados e vão para `/`. É usado pela tela de autorização do MCP quando a pessoa ainda não está logada.

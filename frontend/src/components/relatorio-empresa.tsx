@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Download, Eye, Pencil, Plus, RotateCcw, Save, Send, Trash2, X } from "lucide-react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta } from "@/components/pagina";
 import { Button, Card, Input, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -96,6 +97,7 @@ export function RelatorioEmpresaPainel({
   const [linhas, setLinhas] = useState<Linha[]>([]);
   const [aviso, setAviso] = useState("");
   const [carregada, setCarregada] = useState("");
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const competencia = Boolean(mes && ano);
   const chave = `${empresaId}|${mes}|${ano}|${consolidado ? "consolidado" : ""}`;
   const parametros = { empresa: empresaId, mes, ano, ...(consolidado ? { consolidado: "1" } : {}) };
@@ -177,9 +179,9 @@ export function RelatorioEmpresaPainel({
     onError: (error: Error) => setAviso(error.message),
   });
 
-  function restaurar() {
+  async function restaurar() {
     if (editado) {
-      if (window.confirm("Descartar o relatório salvo e voltar ao calculado?")) descartar.mutate();
+      if (await confirmar({ titulo: "Descartar o relatório salvo?", mensagem: "O relatório editado é descartado e volta ao calculado.", confirmar: "Descartar", perigo: true })) descartar.mutate();
       return;
     }
     if (dados) setLinhas(linhasDe(dados.itens));
@@ -237,6 +239,7 @@ export function RelatorioEmpresaPainel({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="relatorio-titulo">
+      {modalConfirmacao}
       <Card className="motion-pop grid max-h-[90vh] w-full max-w-5xl gap-4 overflow-auto">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

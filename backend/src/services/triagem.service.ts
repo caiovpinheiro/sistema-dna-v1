@@ -23,6 +23,8 @@ export type VagaProxima = {
   title: string;
   company: string;
   location: string;
+  /** Rua, número, complemento e CEP da empresa (vazio sem endereço cadastrado). */
+  address: string;
   contractType: string;
   salaryLabel: string;
   hasBenefits: boolean;
@@ -56,6 +58,10 @@ type VagaPostgres = {
   longitude: number | null;
   nome_fantasia: string | null;
   local: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  complemento: string | null;
+  empresa_cep: string | null;
   prioridade: string | null;
 };
 
@@ -101,6 +107,14 @@ export function semHomeOffice(horario: string | null): string | null {
 /** "Barra Funda - São Paulo / SP" vira "Barra Funda, São Paulo SP". */
 export function localDaEmpresa(local: string | null | undefined): string {
   return String(local ?? "").replace(/\s+/g, " ").trim().replace(/\s+-\s+/, ", ").replace(/\s*\/\s*/, " ");
+}
+
+/** Rua, número, complemento e CEP da empresa ("Av. Rui Barbosa, 1200, sala 2 · CEP 06322-000"); vazio sem nada cadastrado. */
+export function enderecoDaEmpresa(empresa: { logradouro?: string | null; numero?: string | null; complemento?: string | null; cep?: string | null }): string {
+  const limpo = (valor: string | null | undefined) => String(valor ?? "").replace(/\s+/g, " ").trim();
+  const rua = [limpo(empresa.logradouro), limpo(empresa.numero), limpo(empresa.complemento)].filter(Boolean).join(", ");
+  const cep = digits(empresa.cep);
+  return [rua, cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : ""].filter(Boolean).join(" · ");
 }
 
 function prioridadeDe(valor: string | null | undefined): Prioridade {
@@ -167,7 +181,8 @@ export class TriagemService {
     const codigos = tipos.map((tipo) => (tipo === "Estágio" ? 1 : 2));
     const { rows } = await this.db.query<VagaPostgres>(
       `SELECT v.id::text AS id, v.vaga_id::text AS vaga_id, v.tipo_vaga, v.cargo, v.salario, v.beneficios, v.sexo, v.idade, v.idade_ate,
-              v.horario, v.tipo_trabalho, v.cep, v.latitude, v.longitude, e.nome_fantasia, e.local, dv.prioridade
+              v.horario, v.tipo_trabalho, v.cep, v.latitude, v.longitude, e.nome_fantasia, e.local,
+              e.logradouro, e.numero, e.complemento, e.cep AS empresa_cep, dv.prioridade
        FROM public.vaga v
        LEFT JOIN public.empresa e ON e.id = v.empresa_id
        LEFT JOIN dna_work.vaga dv ON dv.id_vaga = v.id::text
@@ -191,12 +206,29 @@ export class TriagemService {
     return ponto;
   }
 
+  /**
+   * Busca do painel: antes de medir, sincroniza endereços das empresas e alinha public.vaga (GRAVA no Postgres e usa o Google).
+   * O comportamento é o de sempre; a medição em si está em `buscarNoPostgres`.
+   */
   async buscar(input: BuscaTriagem) {
     await this.enderecosAtualizados();
     if (this.alinharVagas) {
       await this.alinharVagas().catch((error: unknown) =>
         this.log?.error({ erro: error instanceof Error ? error.message : String(error) }, "triagem: falha ao alinhar as vagas abertas"));
     }
+    return this.buscarNoPostgres(input);
+  }
+
+  /**
+   * Mesma busca, SEM as rotinas de sincronização: não faz INSERT, UPDATE nem DELETE em nenhuma tabela
+   * (só SELECT em public.vaga/public.empresa/dna_work.vaga). Ainda consulta serviços externos de CEP/geocodificação
+   * (Google, AwesomeAPI, ViaCEP), que não gravam no banco. É o que o MCP usa.
+   */
+  buscarSemSincronizar(input: BuscaTriagem) {
+    return this.buscarNoPostgres(input);
+  }
+
+  private async buscarNoPostgres(input: BuscaTriagem) {
     const [origem, originLabel, vagas] = await Promise.all([
       this.origem(input),
       rotuloDoCep(input.cep),
@@ -225,6 +257,8 @@ export class TriagemService {
         title: vaga.cargo?.trim() || "Vaga",
         company: vaga.nome_fantasia?.trim() || "",
         location: localDaEmpresa(vaga.local),
+        // Sem CEP na empresa, vale o da vaga (é o mesmo endereço: a vaga copia o da empresa).
+        address: enderecoDaEmpresa({ logradouro: vaga.logradouro, numero: vaga.numero, complemento: vaga.complemento, cep: vaga.empresa_cep || vaga.cep }),
         contractType: Number(vaga.tipo_vaga) === 1 ? "Estágio" : "CLT",
         salaryLabel: salario > 0 ? moeda.format(salario) : "salário a combinar",
         hasBenefits: Boolean(vaga.beneficios?.trim()),

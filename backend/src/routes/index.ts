@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { verify } from "@node-rs/argon2";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -118,11 +119,15 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     const body = request.body as { email: string; password: string };
     const email = body.email.trim().toLowerCase();
     const staff = await findStaff(db, email);
-    const staffOk = staff?.ativo === true && await verify(staff.senha_hash, body.password);
-    const bootstrapOk = !staff && email === config.ADMIN_EMAIL.toLowerCase() && await app.verifyAdminPassword(body.password);
+    const staffOk = staff?.ativo === true && staff.senha_hash !== SENHA_RESERVADA_ADMIN && await verify(staff.senha_hash, body.password);
+    // A senha do ambiente vale sempre para o e-mail do administrador (a linha espelho em app_usuario não tem senha própria).
+    const bootstrapOk = email === config.ADMIN_EMAIL.toLowerCase() && await app.verifyAdminPassword(body.password);
     if (!staffOk && !bootstrapOk) throw new AppError(401, "CREDENCIAIS_INVALIDAS", "E-mail ou senha inválidos.");
+    // Sessão do administrador do ambiente: o sub é o id da linha espelho (para o MCP enxergá-lo como usuário real).
+    // Se a linha não puder ser criada, mantém o comportamento antigo ("bootstrap-admin").
+    const idEspelho = !staffOk && bootstrapOk ? await garantirAdminEspelho(db, config) : null;
     const token = await reply.jwtSign({
-      sub: staff && staffOk ? staff.id : "bootstrap-admin",
+      sub: staff && staffOk ? staff.id : idEspelho ?? "bootstrap-admin",
       email: staff && staffOk ? staff.email : config.ADMIN_EMAIL,
       role: "admin",
     });
@@ -137,6 +142,8 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       role: request.user.role,
       admin: sessao.admin,
       paginas: sessao.paginas,
+      // Módulos opcionais ligados no servidor (o menu esconde o que estiver desligado).
+      recursos: { dna_ai: config.DNA_AI_ENABLED === true },
     });
   });
 
@@ -647,9 +654,12 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
         vencimento: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         descricao: z.string().trim().min(3).max(200),
         forma: z.enum(["UNDEFINED", "BOLETO", "PIX", "CREDIT_CARD"]).default("UNDEFINED"),
+        /** Linhas do relatório que formam o valor (o portal da empresa mostra). A soma tem de bater com `valor`. */
+        itens: z.array(itemRelatorio).max(400).optional(),
       }),
     },
   }, async (request, reply) => reply.code(201).send(ok(await services.asaas.criar({
+    itens: request.body.itens?.map((item) => ({ nome: item.nome ?? null, cargo: item.cargo ?? null, modalidade: item.modalidade ?? null, inicio: item.inicio ?? null, situacao: item.situacao, valor: item.valor, unidade: item.unidade ?? null })),
     idEmpresa: request.body.id_empresa,
     valor: request.body.valor,
     vencimento: request.body.vencimento,
@@ -724,18 +734,14 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     const dry = request.query.dry === "1" || request.query.dry === "true" || config.NOTION_SYNC_DRY;
     return ok(await services.sync.executar(dry, "manual"));
   });
-  // Refaz o PDF dos TCEs ainda não enviados com o layout atual (só administrador, pelo prefixo /configuracoes).
-  api.post("/api/v1/configuracoes/tce/refazer-pdfs", {
-    schema: { tags: ["configuracoes"], body: z.object({ aplicar: z.boolean().default(false) }) },
-  }, async (request) => ok(await services.tce.refazerPdfs(request.body.aplicar)));
   api.get("/api/v1/configuracoes/acessos", { schema: { tags: ["configuracoes"] } }, async () => ok(await services.acesso.listar()));
   api.patch("/api/v1/configuracoes/usuarios/:id", {
     schema: {
       tags: ["configuracoes"],
       params: z.object({ id: z.string().uuid() }),
-      body: z.object({ ativo: z.boolean(), paginas: z.array(z.string()), senha: z.string().trim().min(8).max(80).optional() }),
+      body: z.object({ ativo: z.boolean(), paginas: z.array(z.string()), senha: z.string().trim().min(8).max(80).optional(), admin: z.boolean().optional() }),
     },
-  }, async (request) => ok(await services.acesso.salvar(request.params.id, request.body)));
+  }, async (request) => ok(await services.acesso.salvar(request.params.id, request.body, request.user)));
   api.post("/api/v1/configuracoes/usuarios", {
     schema: {
       tags: ["configuracoes"],
@@ -766,7 +772,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   });
   api.post("/api/v1/faturamento/boletos", {
     schema: { tags: ["faturamento"], body: z.object({ mes: z.string().regex(/^\d{1,2}$/), ano: z.string().regex(/^\d{4}$/) }) },
-  }, async (request) => ok(await services.asaas.boletosDoMes(request.body.mes, request.body.ano)));
+  }, async (request) => ok(await services.asaas.boletosDoMes(request.body.mes, request.body.ano, (idEmpresa) => legado.relatorioComEdicao(idEmpresa, request.body.mes, request.body.ano))));
   api.get("/api/v1/asaas/cobrancas/:id/nota", {
     schema: { tags: ["asaas"], params: z.object({ id: z.string().uuid() }) },
   }, async (request) => {
@@ -1177,6 +1183,28 @@ async function guardarDocumentosDoTceCom(db: Pool, log: { warn: (o: unknown, m: 
     await gravarDocumentosDoTce(db, idCandidato, input.campos, input.tceId);
   } catch (error) {
     log.warn({ tce: input.tceId, erro: error instanceof Error ? error.message : String(error) }, "falha ao gravar os documentos do TCE");
+  }
+}
+
+/** Marca a linha do administrador do ambiente: não é uma senha válida, então só a senha do ambiente autentica essa conta. */
+const SENHA_RESERVADA_ADMIN = "!administrador-do-ambiente";
+
+/**
+ * O administrador definido no ambiente (ADMIN_EMAIL) ganha uma linha em dna_work.app_usuario no primeiro login.
+ * Sem ela ele não existe como usuário do painel e não pode ser vinculado a uma integração MCP nem autorizar uma conexão.
+ * A linha nasce ativa, admin e sem senha própria; apagar e rebaixar continuam bloqueados (AcessoService).
+ */
+async function garantirAdminEspelho(db: Pool, config: AppConfig): Promise<string | null> {
+  try {
+    const linha = await one<{ id: string }>(db,
+      `INSERT INTO dna_work.app_usuario (id, nome, email, senha_hash, ativo, admin)
+       VALUES ($1, 'Administrador', $2, $3, true, true)
+       ON CONFLICT (email) DO UPDATE SET ativo = true, admin = true
+       RETURNING id::text AS id`,
+      [randomUUID(), config.ADMIN_EMAIL.toLowerCase(), SENHA_RESERVADA_ADMIN]);
+    return linha?.id ?? null;
+  } catch {
+    return null;
   }
 }
 

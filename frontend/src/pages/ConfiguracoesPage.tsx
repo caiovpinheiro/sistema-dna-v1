@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Alerta, CabecalhoPagina } from "@/components/pagina";
+import { useSearchParams } from "react-router-dom";
+import { BaseConhecimento } from "@/components/base-conhecimento";
+import { ConfiguracoesAssistente } from "@/components/configuracoes-assistente";
+import { IntegracoesMcp } from "@/components/integracoes-mcp";
+import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Skeleton, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 
 type Pagina = { id: string; nome: string; grupo: string };
-type Usuario = { id: string; nome: string; email: string; ativo: boolean; admin: boolean; paginas: string[] };
+type Usuario = { id: string; nome: string; email: string; ativo: boolean; admin: boolean; protegido?: boolean; paginas: string[] };
 type Painel = { total: number; com_acesso: number; sem_acesso: number; paginas: Pagina[]; usuarios: Usuario[]; criado?: string };
 
 const NOVO = "novo";
@@ -15,7 +19,45 @@ function mensagem(error: unknown) {
   return error instanceof ApiError ? error.message : "";
 }
 
+/** Abas de Configurações: acessos, integrações MCP, base de conhecimento e assistente IA (só administrador). */
 export function ConfiguracoesPage() {
+  const [params, setParams] = useSearchParams();
+  const bruta = params.get("aba");
+  const aba = bruta === "mcp" || bruta === "conhecimento" || bruta === "assistente" ? bruta : "acessos";
+  const abas = (
+    <FiltroChips rotulo="Abas de Configurações" valor={aba} onChange={(id) => setParams(id === "acessos" ? {} : { aba: id })} opcoes={[{ id: "acessos", rotulo: "Acessos" }, { id: "mcp", rotulo: "Integrações MCP" }, { id: "conhecimento", rotulo: "Base de conhecimento" }, { id: "assistente", rotulo: "Assistente IA" }]} />
+  );
+  if (aba === "assistente") {
+    return (
+      <div className="grid gap-5">
+        <CabecalhoPagina titulo="Configurações" descricao="Assistente IA (DNA AI): modelo, instruções, limites e orçamento, integrações que ele consulta, consumo do mês e status." />
+        {abas}
+        <ConfiguracoesAssistente />
+      </div>
+    );
+  }
+  if (aba === "conhecimento") {
+    return (
+      <div className="grid gap-5">
+        <CabecalhoPagina titulo="Configurações" descricao="Base de conhecimento: procedimentos, regras, estratégias e treinamentos da DNA Work, consultados pelos colaboradores no ChatGPT (MCP)." />
+        {abas}
+        <BaseConhecimento />
+      </div>
+    );
+  }
+  if (aba === "mcp") {
+    return (
+      <div className="grid gap-5">
+        <CabecalhoPagina titulo="Configurações" descricao="Integrações MCP: quais assistentes se conectam ao DNA Work, o que cada colaborador pode consultar e o histórico de uso." />
+        {abas}
+        <IntegracoesMcp />
+      </div>
+    );
+  }
+  return <AcessosAba abas={abas} />;
+}
+
+function AcessosAba({ abas }: { abas: ReactNode }) {
   const client = useQueryClient();
   const acessos = useQuery({ queryKey: ["acessos"], queryFn: () => api<Painel>("/api/v1/configuracoes/acessos") });
   const [escolhido, setEscolhido] = useState<string | null>(null);
@@ -24,9 +66,9 @@ export function ConfiguracoesPage() {
   const usuario = dados?.usuarios.find((item) => item.id === escolhido) ?? null;
   const atualizar = () => client.invalidateQueries({ queryKey: ["acessos"] });
   const salvar = useMutation({
-    mutationFn: (input: { id: string; ativo: boolean; paginas: string[]; senha?: string }) => api<Painel>(`/api/v1/configuracoes/usuarios/${input.id}`, {
+    mutationFn: (input: { id: string; ativo: boolean; paginas: string[]; senha?: string; admin?: boolean }) => api<Painel>(`/api/v1/configuracoes/usuarios/${input.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ ativo: input.ativo, paginas: input.paginas, ...(input.senha ? { senha: input.senha } : {}) }),
+      body: JSON.stringify({ ativo: input.ativo, paginas: input.paginas, ...(input.senha ? { senha: input.senha } : {}), ...(input.admin !== undefined ? { admin: input.admin } : {}) }),
     }),
     onSuccess: async () => { setAviso("Acesso salvo."); await atualizar(); },
   });
@@ -64,6 +106,7 @@ export function ConfiguracoesPage() {
         descricao="Quem entra no sistema interno e quais páginas cada pessoa pode usar."
         acoes={<Button type="button" onClick={() => escolher(NOVO)}><UserPlus size={16} /> Novo usuário</Button>}
       />
+      {abas}
       {acessos.isLoading ? (
         <div className="grid gap-4">
           <Skeleton className="h-20" />
@@ -110,7 +153,7 @@ export function ConfiguracoesPage() {
                 paginas={dados.paginas}
                 pendente={salvar.isPending || apagar.isPending}
                 erro={mensagem(salvar.error) || mensagem(apagar.error)}
-                onSave={(ativo, paginas, senha) => { setAviso(""); salvar.mutate({ id: usuario.id, ativo, paginas, senha }); }}
+                onSave={(ativo, paginas, senha, admin) => { setAviso(""); salvar.mutate({ id: usuario.id, ativo, paginas, senha, admin }); }}
                 onDelete={() => { setAviso(""); apagar.mutate(usuario.id); }}
               />
             ) : <Empty title="Nenhuma pessoa escolhida" text="Escolha uma pessoa na lista para definir o acesso, ou use “Novo usuário” para criar um login." />}
@@ -238,10 +281,11 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
   paginas: Pagina[];
   pendente: boolean;
   erro: string;
-  onSave: (ativo: boolean, paginas: string[], senha?: string) => void;
+  onSave: (ativo: boolean, paginas: string[], senha?: string, admin?: boolean) => void;
   onDelete: () => void;
 }) {
   const [ativo, setAtivo] = useState(usuario.ativo);
+  const [admin, setAdmin] = useState(usuario.admin);
   const [marcadas, setMarcadas] = useState<string[]>(usuario.paginas);
   const [senha, setSenha] = useState("");
   const [aviso, setAviso] = useState("");
@@ -254,7 +298,7 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
       return;
     }
     setAviso("");
-    onSave(ativo, marcadas, nova || undefined);
+    onSave(ativo, marcadas, nova || undefined, usuario.protegido ? undefined : admin);
     setSenha("");
   }
   return (
@@ -278,6 +322,19 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
           </div>
         </div>
       ) : null}
+      <Secao titulo="Perfil">
+        <label className="grid gap-0.5 text-sm font-medium text-slate-700">
+          <span className="flex items-center gap-2">
+            <input type="checkbox" className="h-4 w-4 accent-cyan-700" checked={admin} disabled={usuario.protegido} onChange={(event) => setAdmin(event.target.checked)} />
+            Administrador
+          </span>
+          <span className="pl-6 text-xs font-normal text-slate-500">
+            {usuario.protegido
+              ? "Administrador definido no servidor: não pode ser rebaixado por aqui."
+              : "Acesso a todas as páginas, inclusive Configurações (acessos, integrações MCP e DNA AI). Ninguém pode tirar o próprio acesso de administrador."}
+          </span>
+        </label>
+      </Secao>
       <Secao titulo="Senha" texto="Deixe em branco para manter a senha atual.">
         <div className="max-w-sm">
           <Field label="Nova senha">
@@ -285,7 +342,7 @@ function Editor({ usuario, paginas, pendente, erro, onSave, onDelete }: {
           </Field>
         </div>
       </Secao>
-      {usuario.admin ? (
+      {admin ? (
         <Secao titulo="Páginas que pode usar">
           <Alerta tom="info">O administrador usa todas as páginas. Essa conta não é limitada aqui.</Alerta>
         </Secao>

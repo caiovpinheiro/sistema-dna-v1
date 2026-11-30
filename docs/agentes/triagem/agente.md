@@ -1,6 +1,6 @@
 # Agente — Triagem
 
-> Última revisão: 2026-11-18 (sistema desligado do Lightsail; sync agendado parado; triagem só com vagas abertas no cadastro)
+> Última revisão: 2026-11-28 (novo seletor de vagas do Gerador de dossiês, com busca, filtros e painel de detalhes)
 
 ## Para que serve
 
@@ -11,7 +11,7 @@ O operador informa o CEP da pessoa e o sistema lista as vagas abertas (CLT e/ou 
 | Rota | Componente | Arquivo | O que mostra |
 |---|---|---|---|
 | `/triagem` | `TriagemPage` | `frontend/src/pages/TriagemPage.tsx` | Menu "Pesquisar vagas + CEP". Formulário (CEP, tipo CLT/Estágio, raio de 5 a 50 km, sexo aceito, idade), aviso de empresas pendentes, lista de vagas em cartões, painel "Texto para a pessoa". Com "Busca inteligente" ligada, aparecem o perfil do candidato (`PerfilCandidato`) e a análise JEV em cada cartão (`AnaliseDaVaga`). |
-| `/triagem/dossie` | `DossiePage` | `frontend/src/pages/DossiePage.tsx` | Menu "Gerador de dossiês". Cabeçalho padrão (`CabecalhoPagina`); aviso de IA não configurada e erros com `Alerta`. Quatro passos: candidato no CRM (telefone), vaga escolhida, currículo, conferir dados. À direita, o dossiê gerado, que pode ser editado, copiado e salvo como nota no CRM. |
+| `/triagem/dossie` | `DossiePage` | `frontend/src/pages/DossiePage.tsx` | Menu "Gerador de dossiês". Cabeçalho padrão (`CabecalhoPagina`); aviso de IA não configurada e erros com `Alerta`. Quatro passos: candidato no CRM (telefone), vaga escolhida (`SeletorVagaDossie`), currículo, conferir dados. À direita, o dossiê gerado, que pode ser editado, copiado e salvo como nota no CRM. |
 
 O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19). As duas abas usam o mesmo id de página, `triagem`. Quando o usuário não tem a página `painel`, o grupo Triagem aparece no topo do menu (shell.tsx:188).
 
@@ -22,7 +22,8 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - `frontend/src/components/triagem-inteligente.tsx`: `useStatusIa`, `PerfilCandidato` (upload do currículo, escolaridade, turnos, tempo de experiência, habilidades) e `AnaliseDaVaga` (score, nível, confiança, explicação).
 - `frontend/src/lib/triagem-matching.ts`: regras puras da tela. `organizarVagas` (avaliadas / sem avaliação / pendentes), `ordemDeExibicao`, `proximoLote`, `idsParaRepetir`, `selecaoValida`, `problemaDoPerfil`, `perfilPreenchido`, `rotuloTurnos`, `rotuloScore` e `textoParaCandidato`, que monta o texto com emojis (reexportado pela `TriagemPage`).
 - `frontend/src/lib/triagem-geo.ts`: `enderecoDoCep` (ViaCEP: rua, bairro, cidade, UF), usada pelo formulário de candidato. `geocodeCep` (coordenada no navegador por AwesomeAPI → BrasilAPI → Photon) **não é mais usada pela Triagem**: o ponto agora vem do servidor (ver "Ponto da pessoa").
-- `frontend/src/pages/DossiePage.tsx`: página do dossiê. Tudo fica no arquivo (`Passo`, `Indicador`, `ResumoCandidato`).
+- `frontend/src/pages/DossiePage.tsx`: página do dossiê (`Passo`, `Indicador`, `ResumoCandidato`).
+- `frontend/src/components/seletor-vaga-dossie.tsx`: seletor de vaga do passo 2 (só esta tela usa). Botão compacto com a vaga escolhida (cargo, empresa, bairro/cidade/UF, etiqueta do tipo e ID); ao clicar abre a janela "Selecionar vaga": busca (`filtrarVagas`: cargo, empresa, razão social, bairro, cidade, rua, CEP, tipo ou código, palavras em qualquer ordem e sem acento via `combinaBusca`), filtros rápidos (Todas/Estágio/CLT com contagem, Cidade e Turno com as opções que existem nas vagas, "Limpar filtros"), contagem real ("N vagas disponíveis" ou "N vagas de M"), lista com rolagem própria (vaga marcada com fundo ciano e ícone de confirmação; duplo clique já seleciona) e painel de detalhes ao lado (no celular, lista e detalhes se alternam com "Voltar à lista"). O painel mostra só os campos que a vaga tem: cargo, ID (código do cadastro e id completo), empresa/unidade (nome fantasia; não existe campo separado de unidade), razão social, localização e endereço, contratação, horário, turno, bolsa-auxílio (estágio) ou salário, benefícios, escolaridade e posições ("N disponíveis de M"). "Selecionar vaga" confirma e devolve só o id (`setVagaId`); Esc ou clique fora fecha sem mudar. Etiqueta nas cores do resto do sistema (`Badge`): Estágio em roxo e CLT em azul. ID curto: `#codigo` do cadastro, ou o começo do id quando não há código. Nada é juntado nem escondido: vagas parecidas continuam separadas.
 - `frontend/src/lib/foto-cargo.ts`: `fotoDoCargo` (nome do cargo → `/cargos/<chave>.jpg`, ou null) e `copiarComFoto` (texto + foto num único item da área de transferência). Também usado pela ficha da vaga.
 - `frontend/public/cargos/*.jpg`: fotos ilustrativas por cargo (1024 px, JPEG, nome = `chaveCargo` com hífens).
 - `frontend/src/lib/api.ts`: `api()` com cookie (`credentials: "include"`) e envelope `{ success, data, meta }`.
@@ -52,7 +53,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 | GET | `/api/v1/triagem/ia/status` | Diz se a Luna está configurada (o modelo só é conferido na OpenAI com `?verificar=1`) e o estado do JEV (pronto, motivo, escala, lote). | routes/index.ts:789 |
 | POST | `/api/v1/triagem/curriculo` | Envia o currículo (arquivo base64 **ou** texto) para a Luna e recebe o perfil e o CEP. Limite de 8 MB no corpo, 20 req/min. | routes/index.ts:799 → `prepararCurriculo` + `CurriculoService.analisar` |
 | POST | `/api/v1/triagem/compatibilidade` | Score do JEV para até 30 vagas (`vagaIds`), 30 req/min. | routes/index.ts:814 → `TriagemMatchingService.avaliar` |
-| GET | `/api/v1/triagem/dossie/vagas` | Lista as vagas abertas para o select. | routes/index.ts:836 → `DossieService.listarVagas` |
+| GET | `/api/v1/triagem/dossie/vagas` | Lista as vagas abertas para o seletor: `local` (bairro/cidade), `endereco` (rua, número, complemento e CEP da empresa) e `detalhes` (`codigo`, `razaoSocial`, `bairro`, `cidade`, `uf`, `turno`, `horario`, `salario`, `beneficios`, `escolaridade`, `posicoes`, `disponiveis`; null quando o cadastro não tem). Os detalhes vêm de `extrasDasVagas` (public.vaga + public.empresa + `dna_work.vaga.codigo`/`quantidade_posicoes`, contratações ativas em `conratacaovaga` e o nome da escolaridade em `dna_work.flex` tipo 2); banco sem essas colunas cai para turno/salário/benefícios/razão social, sem derrubar a lista. | routes/index.ts:836 → `DossieService.listarVagas` |
 | GET | `/api/v1/triagem/dossie/status` | Diz se a IA está configurada e qual é o modelo. | routes/index.ts:837 |
 | GET | `/api/v1/triagem/dossie/candidato?telefone=&dealId=` | Negócios do CRM pelo telefone (ou pelo id) mais os dados do candidato. Exige telefone ou dealId. | routes/index.ts:838 → `DossieService.buscarCandidato` |
 | POST | `/api/v1/triagem/dossie` | Gera o dossiê (vagaId, dealId, telefone, manual, arquivo **ou** texto). | routes/index.ts:848 → `DossieService.gerar` |
@@ -82,7 +83,9 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 
 ## Regras e comportamentos importantes
 
-- **Filtro de vagas do Dossiê**: usa `combinaBusca` (cada palavra em cargo, empresa, local ou tipo, em qualquer ordem e sem acento), com o histórico do navegador desligado.
+- **Endereço da empresa na busca**: cada cartão mostra, embaixo do bairro/cidade (`location`), a rua, o número, o complemento e o CEP da empresa (`address`, montado por `enderecoDaEmpresa` em `triagem.service.ts` a partir de `public.empresa`; sem CEP na empresa, usa o da vaga). Sem endereço, o cartão diz "Endereço da empresa não cadastrado". O texto copiado para a pessoa (`textoParaCandidato`) traz o endereço completo numa linha: `📍 Rua, número - bairro, cidade · CEP` (`enderecoParaTexto` em `frontend/src/lib/triagem-matching.ts`; sem `address`, fica só o bairro/cidade). No Gerador de dossiês, `listarVagas` devolve `endereco` do mesmo jeito: o filtro procura também nele e, com a vaga escolhida, aparece "Local da empresa" abaixo da lista.
+- **Onde a pessoa mora no dossiê** (`cepDaPessoa`, `bairroCidadeDoCep` em `dossie.service.ts`): o CEP de `public.candidatos_dados` é numérico, então CEP que começa com 0 (01310-100) chegava como 1310100 e não servia. Agora o `SQL_CANDIDATO` devolve o CEP como texto com 8 dígitos (`lpad`), `cepDaPessoa` repõe o zero também no que vem do CRM (campo `cep` do painel do negócio, que completa o banco quando falta). Com o CEP, o ViaCEP dá "Bairro, Cidade/UF": a busca devolve `pessoa: { cep, bairroCidade }` (a tela mostra "Mora em: …", ou um aviso quando não há CEP ou o ViaCEP não acha, e usa o bairro como sugestão no campo "Bairro e cidade") e o `gerar` manda `bairro_cidade` à IA quando o operador não digitou. O CEP em si continua fora do prompt (`FORA_DO_PROMPT`). Sem negócio (como no MCP), nada disso é consultado.
+- **Filtro de vagas do Dossiê** (agora dentro do `SeletorVagaDossie`): usa `combinaBusca` (cada palavra em cargo, empresa, razão social, local, endereço, código ou tipo, em qualquer ordem e sem acento), com o histórico do navegador desligado.
 - **Filtros da busca** (triagem.service.ts:136-165):
   - distância em linha reta menor ou igual a `raioKm` (1 a 100, padrão 10; a tela oferece 5/10/15/20/30/50);
   - sexo: só exclui quando a vaga tem sexo definido diferente de `I` e diferente do pedido;
@@ -133,7 +136,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 
 - `horarioDoEspelho`, `localDaEmpresa` e `semHomeOffice` são exportados de `triagem.service.ts` e usados por `triagem-matching.service.ts` e `dossie.service.ts`. Mudar o formato de `public.vaga.horario` (gravado pelos syncs e pelo cadastro de vaga) afeta as três telas.
 - A busca depende de `public.empresa` e `public.vaga` terem o endereço da ficha. Quem grava endereço de empresa em outro lugar deve chamar `sincronizarEnderecoEmpresas` (ou deixar o próximo ciclo/busca corrigir).
-- O contrato de `POST /triagem/vagas` (`{ originLabel, jobs: [{ id, title, company, location, contractType, salaryLabel, hasBenefits, homeOffice, schedule, schedules, distanceKm, prioridade }] }`) é coberto por `triagem-rotas.test.ts`. Não renomeie campos.
+- O contrato de `POST /triagem/vagas` (`{ originLabel, jobs: [{ id, title, company, location, address, contractType, salaryLabel, hasBenefits, homeOffice, schedule, schedules, distanceKm, prioridade }] }`) é coberto por `triagem-rotas.test.ts`. Não renomeie campos.
 - `textoParaCandidato` define a mensagem que vai ao candidato (emojis, numeração, fechamento). Ela é testada em `frontend/test/triagem-matching.test.ts`.
 - As regras de perfil suficiente existem em dois lugares: `perfilPreenchido` no front e `perfilSuficiente` no back. Mudou um, mude o outro.
 - Foto nova de cargo: salve em `frontend/public/cargos/<chave-com-hifens>.jpg` e acrescente a chave em `FOTOS` (`lib/foto-cargo.ts`). Nomes diferentes para a mesma função (ex.: Estagiário Marketing → Assistente de Marketing) ficam em `MESMA_FOTO`.
@@ -147,7 +150,14 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - Abra `/triagem`, digite um CEP e clique em "Buscar vagas". Marque vagas e confira o texto e o botão "Copiar texto". Com uma só vaga marcada (ex.: Operador de Caixa), confira a foto e o "Copiar foto e texto"; no Windows, a área de transferência deve ter imagem e texto (`[System.Windows.Forms.Clipboard]::GetImage()` e `ContainsText()`).
 - Ligue "Busca inteligente", envie um PDF de currículo e confira o CEP preenchido, os campos do perfil e as seções "Avaliadas pelo JEV", "Sem avaliação" e "Ainda não analisadas". Sem `JEV_API_URL`/`JEV_API_KEY`, aparece o aviso "Score JEV indisponível".
 - Abra `/triagem/dossie`, busque um telefone, escolha a vaga, envie o currículo e gere o dossiê. Só use "Salvar como nota no CRM" com um negócio de teste.
-- Testes do backend: `backend/test/triagem.test.ts` (horário, distância, Notion, ordem por prioridade alta/média/baixa), `triagem-inteligente.test.ts` (arquivo, currículo, JEV), `triagem-rotas.test.ts` (permissão, contrato, 503 sem chave) e `dossie.test.ts`.
+- Testes do backend: `backend/test/triagem.test.ts` (horário, distância, Notion, ordem por prioridade alta/média/baixa), `triagem-inteligente.test.ts` (arquivo, currículo, JEV), `triagem-rotas.test.ts` (permissão, contrato, 503 sem chave) e `dossie.test.ts` (inclui os detalhes da lista de vagas e o banco sem as colunas do cadastro). Frontend: `frontend/test/seletor-vaga-dossie.test.ts` (ID curto, localização, busca e filtros do seletor).
 - Teste do frontend: `frontend/test/triagem-matching.test.ts` (inclui alta no topo e baixa no fim da busca inteligente).
 - Prioridade: em `/vagas`, ponha uma vaga aberta como Alta e outra como Baixa; em `/triagem`, busque por um CEP perto delas e confira a Alta em primeiro (selo vermelho) e a Baixa em último (selo cinza). Volte as duas para Média depois.
 - Comandos: `npm run lint -w frontend`, `npm run lint -w backend`, `npm test -w backend`, `npm test -w frontend`.
+
+## Consumo pelo MCP
+
+- `TriagemService.buscar` (usada por `POST /api/v1/triagem/vagas`) **continua igual**: sincroniza endereços das empresas (Google + `UPDATE` em `public.empresa`/`public.vaga`), alinha `public.vaga` às vagas abertas (`INSERT`/`UPDATE`/`DELETE`) e só então mede.
+- A medição foi movida para o método privado `buscarNoPostgres`; `buscar` chama os dois passos de sincronização e depois ele. O novo `buscarSemSincronizar(input)` chama **só** `buscarNoPostgres`: apenas `SELECT`, sem `INSERT`/`UPDATE`/`DELETE`. Ainda consulta serviços externos de CEP/mapas (Google, AwesomeAPI, ViaCEP), que não gravam no banco.
+- O MCP usa `buscarSemSincronizar` (ferramenta `buscar_vagas_por_cep`), `TriagemMatchingService.avaliar` (`consultar_compatibilidade_profissional`, com mascaramento de dados pessoais e remoção de trechos sobre características protegidas **antes** do envio ao JEV) e `DossieService` (`consultar_dados_dossie` e `gerar_dossie`, que **nunca** chama `salvarNota` nem o CRM e não envia sexo, idade, telefone ou CEP à IA). Detalhes e limites por hora em [docs/mcp/ferramentas.md](../../mcp/ferramentas.md).
+- Cuidado: ao mudar `buscar`/`buscarNoPostgres`, rode `backend/test/triagem*.test.ts` e `backend/test/mcp-ferramentas-db.test.ts` (prova que `buscarSemSincronizar` não grava e que `buscar` continua alinhando as vagas).

@@ -43,6 +43,17 @@ export type Cobranca = {
   notas: Array<{ id: string; tipo: string; valor: number; status: string; pdf_url: string | null }>;
 };
 
+/** Linha do relatório de faturamento guardada junto com a cobrança (foto do momento em que o boleto foi gerado). */
+export type ItemCobranca = {
+  nome: string | null;
+  cargo: string | null;
+  modalidade: string | null;
+  inicio?: string | null;
+  situacao: string;
+  valor: number;
+  unidade?: string | null;
+};
+
 function situacaoDe(status: string) {
   const value = status.toUpperCase();
   if (value === "RECEIVED" || value === "CONFIRMED" || value === "RECEIVED_IN_CASH") return "paga";
@@ -112,7 +123,8 @@ export class AsaasService {
     };
   }
 
-  async boletosDoMes(mes: string, ano: string) {
+  /** `relatorioDe` devolve o relatório da empresa no mês (com as edições salvas); vira a foto da cobrança quando o total fecha com o boleto. */
+  async boletosDoMes(mes: string, ano: string, relatorioDe?: (idEmpresa: string) => Promise<{ itens: ItemCobranca[]; total: number } | null>) {
     const linhas = await this.db.query<{
       id_fatura: number; id_empresa: string; valor: string; vencimento: string | null; nome: string | null;
     }>(`
@@ -124,6 +136,7 @@ export class AsaasService {
         AND f.ano::text = $2
         AND f.status_fatura IS DISTINCT FROM 1
         AND coalesce(f.tipo_fatura, '') <> 'Subfatura'
+        AND e.status::text = '1'
         AND nullif(btrim(f.id_asaas::text), '') IS NULL
         AND replace(coalesce(f.valor_final, ''), ',', '.') ~ '^[0-9]+(\\.[0-9]+)?$'
         AND replace(f.valor_final, ',', '.')::numeric > 0
@@ -139,12 +152,15 @@ export class AsaasService {
         continue;
       }
       try {
+        const relatorio = relatorioDe ? await relatorioDe(linha.id_empresa).catch(() => null) : null;
+        const fecha = relatorio && Math.abs(Math.round(relatorio.total * 100) / 100 - valor) <= 0.01;
         const cobranca = await this.criar({
           idEmpresa: linha.id_empresa,
           valor,
           vencimento,
           descricao: `Faturamento ${mes}/${ano}`,
           forma: "BOLETO",
+          ...(relatorio && fecha ? { itens: relatorio.itens } : {}),
         });
         const pagamento = await this.db.query<{ asaas_payment_id: string }>(
           "SELECT asaas_payment_id FROM dna_work.cobranca_asaas WHERE id = $1",
@@ -160,7 +176,15 @@ export class AsaasService {
     return { gerados: gerados.length, falhas, itens: gerados };
   }
 
-  async criar(input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; forma: string; avisar?: boolean }) {
+  async criar(input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; forma: string; avisar?: boolean; itens?: ItemCobranca[] }) {
+    // A foto do relatório só vale se somar o valor cobrado; senão o portal mostraria uma composição que não fecha com o boleto.
+    const itens = input.itens?.length ? input.itens : null;
+    if (itens) {
+      const soma = Math.round(itens.reduce((total, item) => total + item.valor, 0) * 100) / 100;
+      if (Math.abs(soma - input.valor) > 0.01) {
+        throw new AppError(422, "RELATORIO_NAO_FECHA", `A soma das linhas do relatório (R$ ${soma.toFixed(2)}) não bate com o valor da cobrança (R$ ${input.valor.toFixed(2)}).`);
+      }
+    }
     const empresa = await this.empresa(input.idEmpresa);
     const asaas = this.client();
     const customerId = await this.garantirCliente(asaas, empresa);
@@ -176,12 +200,12 @@ export class AsaasService {
     });
     await this.db.query(`
       INSERT INTO dna_work.cobranca_asaas
-        (id, id_empresa, asaas_payment_id, asaas_customer_id, descricao, valor, valor_liquido, vencimento, forma, status, situacao, url_pagamento, invoice_number)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        (id, id_empresa, asaas_payment_id, asaas_customer_id, descricao, valor, valor_liquido, vencimento, forma, status, situacao, url_pagamento, invoice_number, itens)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
     `, [
       id, empresa.id_empresa, payment.id, customerId, input.descricao, input.valor, payment.netValue ?? null,
       input.vencimento, input.forma, payment.status ?? "PENDING", situacaoDe(payment.status ?? "PENDING"),
-      payment.invoiceUrl ?? null, payment.invoiceNumber ?? null,
+      payment.invoiceUrl ?? null, payment.invoiceNumber ?? null, itens ? JSON.stringify(itens) : null,
     ]);
     const cobranca = (await this.listar({ idEmpresa: input.idEmpresa })).find((item) => item.id === id);
     if (!cobranca) throw new AppError(404, "NAO_ENCONTRADO", "Cobrança não encontrada.");
@@ -194,7 +218,7 @@ export class AsaasService {
     }
   }
 
-  async boletoDoFaturamento(input: { idEmpresa: string; valor: number; vencimento: string; descricao: string }) {
+  async boletoDoFaturamento(input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; itens?: ItemCobranca[] }) {
     const existente = await this.db.query<{ id: string; url_pagamento: string | null; vencimento: string; asaas_payment_id: string | null }>(`
       SELECT id, url_pagamento, vencimento::text AS vencimento, asaas_payment_id
       FROM dna_work.cobranca_asaas

@@ -1,6 +1,6 @@
 # Agente — Candidatos
 
-> Última revisão: 2026-11-17 (anexar e trocar arquivo dos documentos na ficha)
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: nota sobre o consumo pelo MCP)
 
 ## Para que serve
 
@@ -106,7 +106,7 @@ Variáveis de config que mudam a lista: `CONTRATACAO_STATUS_ATIVO` (padrão 1) e
   - nada é gravado: nem a carta nem os campos editados.
 - **Arquivo dos documentos** (botões "Anexar arquivo" / "Trocar arquivo" em cada linha de "Documentos do candidato"):
   - aceita PDF, PNG, JPG e WEBP até 5 MB; o tipo é conferido pelos bytes (`detectarTipo` de `lib/curriculo/arquivo.ts`), não pela extensão. Outro tipo → 415 `TIPO_NAO_ACEITO`; maior → 413 `ARQUIVO_GRANDE`; candidato inexistente → 404;
-  - trocar pede confirmação (`window.confirm`) e **substitui** o arquivo anterior, que não fica guardado;
+  - trocar pede confirmação (modal da página) e **substitui** o arquivo anterior, que não fica guardado;
   - grava `arquivo`, `arquivo_nome`, `arquivo_tipo`, `origem = 'ficha'` ("Enviado na ficha") e `atualizado_em`; o valor e os dados vindos do TCE continuam;
   - só no Postgres: o arquivo do sistema antigo (Lightsail) não é tocado.
 - **Permissão**: todas as rotas `/api/v1/candidatos*` (inclusive `acesso-lms`) exigem a página `candidatos` ou admin (`lib/paginas.ts:32`). A seção "Processos seletivos" da ficha chama `/api/v1/processos`, que exige a página `processos`.
@@ -136,3 +136,7 @@ Variáveis de config que mudam a lista: `CONTRATACAO_STATUS_ATIVO` (padrão 1) e
   - Não encontrado teste de rota para `/candidatos/:id/documentos`, para a ficha (`fichaDoCandidato`) nem para vagas sugeridas.
 - Frontend: não há teste específico desta seção (só `frontend/test/triagem-matching.test.ts`).
 - Comandos: `npm run lint -w frontend`, `npm run lint -w backend`, `npm test -w backend`.
+
+## Consumo pelo MCP
+
+`CandidatoService.list/get` alimentam `buscar_candidatos`, `consultar_candidato`, `consultar_perfil_profissional` e `consultar_historico_candidato` (somente leitura). **Nunca saem**: CPF, RG, CTPS, nascimento, sexo, estado civil, PCD, observações, endereço, dados bancários, PIX e documentos. Celular, telefone e e-mail só com a permissão individual `candidatos:contato`. A projeção é estrita e validada: campo novo na resposta do service **não** chega ao MCP sem ser incluído de propósito em `backend/src/mcp/ferramentas/candidatos.ts`. Rode `backend/test/mcp-ferramentas-*.test.ts` ao mudar o que este service devolve. Visão geral: [docs/mcp/ferramentas.md](../../mcp/ferramentas.md).

@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ChevronRight, Copy, FilePlus2, Lock, Pencil, RotateCcw, UserPlus } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import { useState, type ReactNode } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -103,6 +104,7 @@ export function VagaDetailPage() {
   const { id } = useParams();
   const job = useQuery({ queryKey: ["vaga", id], queryFn: () => api<Job>(`/api/v1/vagas/${id}`) });
   const [aviso, setAviso] = useState("");
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const desativar = useMutation({
     // Grava o código equivalente no Lightsail e no Postgres (ver lib/vaga-status.ts no backend).
     mutationFn: (situacao: "aberta" | "fechada") => api(`/api/v1/vagas/${id}`, { method: "PATCH", body: JSON.stringify({ situacao }) }),
@@ -136,6 +138,7 @@ export function VagaDetailPage() {
   const etapas: Array<[string, string, number]> = [["1ª etapa", "Candidatos", inscritos], ["2ª etapa", "Entrevistas com o agente", data.entrevistas_agente], ["3ª etapa", "Entrevistas na empresa", data.total], ["4ª etapa", "Contratados", data.contratados]];
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <header className="grid gap-3">
         <VoltarLink to="/vagas" rotulo="Vagas" className="inline-flex w-fit items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-cyan-700" />
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
@@ -155,12 +158,12 @@ export function VagaDetailPage() {
             <Link to={`/vagas/${id}/editar`}><Button variant="secondary"><Pencil size={16} /> Editar vaga</Button></Link>
             <Link to={`/processos/novo?vaga=${id}&empresa=${data.id_empresa}`}><Button variant="secondary"><FilePlus2 size={16} /> Novo processo</Button></Link>
             {data.situacao === "fechada" ? (
-              <Button type="button" variant="secondary" disabled={desativar.isPending} onClick={() => {
-                if (window.confirm("Reabrir esta vaga? Ela volta a ficar aberta.")) desativar.mutate("aberta");
+              <Button type="button" variant="secondary" disabled={desativar.isPending} onClick={async () => {
+                if (await confirmar({ titulo: "Reabrir esta vaga?", mensagem: "Ela volta a ficar aberta.", confirmar: "Reabrir", perigo: false })) desativar.mutate("aberta");
               }}><RotateCcw size={16} /> {desativar.isPending ? "Reabrindo…" : "Reabrir vaga"}</Button>
             ) : (
-              <Button type="button" variant="danger" disabled={desativar.isPending} onClick={() => {
-                if (window.confirm("Fechar esta vaga? O cadastro permanece e ela pode ser reaberta depois.")) desativar.mutate("fechada");
+              <Button type="button" variant="danger" disabled={desativar.isPending} onClick={async () => {
+                if (await confirmar({ titulo: "Fechar esta vaga?", mensagem: "O cadastro permanece e ela pode ser reaberta depois.", confirmar: "Fechar vaga", perigo: true })) desativar.mutate("fechada");
               }}><Lock size={16} /> {desativar.isPending ? "Fechando…" : "Fechar vaga"}</Button>
             )}
             <Link to={`/contratacoes/nova?vaga=${id}&empresa=${data.id_empresa}`}><Button><UserPlus size={16} /> Contratar</Button></Link>

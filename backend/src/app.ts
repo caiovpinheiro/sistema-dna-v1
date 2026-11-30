@@ -54,6 +54,14 @@ import { agendarPorSlot } from "./lib/agenda-sync.js";
 import { usarBancoTracker } from "./origem/tracker-db.js";
 import { criarAcessoLms } from "./lib/lms-acesso.js";
 import { z } from "zod";
+import { iniciarMcp } from "./mcp/index.js";
+import { registrarAdminMcp } from "./mcp/admin.js";
+import { registrarAssistente } from "./assistente/index.js";
+import { CrmAtendimentoService } from "./crm-atendimento/servico.js";
+import { ConhecimentoService } from "./conhecimento/conhecimento.service.js";
+import { registrarAdminConhecimento } from "./conhecimento/admin.js";
+import { criarRegistroPadrao } from "./mcp/ferramentas/index.js";
+import { origemComCache } from "./origem/cache.js";
 
 export type AppContext = {
   config: AppConfig;
@@ -63,8 +71,25 @@ export type AppContext = {
   agendarSyncNotion?: boolean;
 };
 
+/**
+ * Em produção a API fica atrás do proxy do Easypanel: sem isso todo pedido chega com o IP do proxy e
+ * o limite de pedidos vira um só para a equipe inteira. Confia só em quem está na rede interna (o
+ * proxy, na rede do Docker), que acrescenta o IP real ao X-Forwarded-For; um X-Forwarded-For
+ * inventado pelo navegador fica antes desse IP real e é ignorado.
+ */
+export const CONFIAR_NO_PROXY = "loopback, linklocal, uniquelocal";
+
+/** Limite geral por IP. Só conta a API: os arquivos da tela (JS, CSS, imagens, index.html) ficam de fora. */
+export const LIMITE_GERAL = {
+  global: true,
+  max: 300,
+  timeWindow: "1 minute",
+  allowList: (request: { url: string }) => !request.url.startsWith("/api/"),
+};
+
 export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
+    trustProxy: CONFIAR_NO_PROXY,
     logger: process.env.NODE_ENV === "test" ? false : {
       level: "info",
       redact: ["req.headers.authorization", "req.headers.cookie", "req.body.password", "req.body.cpf", "req.body.chave_pix", "req.body.cnpj", "res.body.data.password"],
@@ -106,7 +131,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
 
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: context.config.corsOrigins, credentials: true });
-  await app.register(rateLimit, { global: true, max: 300, timeWindow: "1 minute" });
+  await app.register(rateLimit, LIMITE_GERAL);
   await app.register(swagger, {
     openapi: {
       info: {
@@ -183,6 +208,26 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   });
 
   await registerRoutes(app, context.config, services, context.db);
+  // MCP: desligado por padrão (MCP_ENABLED). Ligado, registra OAuth/consentimento aqui e a API interna em app separado.
+  const conhecimento = new ConhecimentoService(context.db);
+  registrarAdminConhecimento(app, conhecimento);
+  // Atendimento no CRM (ferramentas MCP e vínculo colaborador ↔ atendente na aba Assistente IA).
+  const crmAtendimento = new CrmAtendimentoService(context.db);
+  if (process.env.NODE_ENV !== "test" && (process.env.CRM_DNA_API_TOKEN || process.env.CRM_API_KEY)) setTimeout(() => crmAtendimento.aquecer(), 10_000).unref();
+  const mcpRuntime = await iniciarMcp(app, {
+    db: context.db, config: context.config, acesso: services.acesso,
+    servicos: {
+      db: context.db, vagas: services.vagas, cadastro: services.cadastro, empresas, candidatos: services.candidatos, processos: services.processos,
+      contratacoes: services.contratacoes, dashboard: services.dashboard, metricas: services.metricas, triagem: services.triagem,
+      matching: services.matching, dossie: services.dossie, conhecimento,
+      crmAtendimento,
+      origem: (from, to) => origemComCache(context.db, from, to),
+    },
+  });
+  // Gestão administrativa do MCP (aba Integrações MCP): só administrador (prefixo /configuracoes), funciona também com o MCP desligado.
+  registrarAdminMcp(app, { db: context.db, config: context.config, acesso: services.acesso, registro: mcpRuntime?.registro ?? criarRegistroPadrao(), runtime: mcpRuntime });
+  // DNA AI (assistente nativo): rotas do usuário e da administração. Com DNA_AI_ENABLED desligado, as do usuário respondem 404.
+  registrarAssistente(app, { db: context.db, config: context.config, crm: crmAtendimento });
   app.withTypeProvider<ZodTypeProvider>().post("/api/v1/candidatos/:id/acesso-lms", {
     schema: {
       tags: ["candidatos"],
@@ -344,7 +389,7 @@ async function serveFrontend(app: FastifyInstance): Promise<void> {
   await app.register(fastifyStatic, { root: path.resolve(frontendDist) });
   app.setNotFoundHandler((request, reply) => {
     const url = request.url.split("?")[0];
-    if (request.method === "GET" && !url.startsWith("/api") && !url.startsWith("/docs")) {
+    if (request.method === "GET" && !url.startsWith("/api") && !url.startsWith("/docs") && !url.startsWith("/oauth") && !url.startsWith("/.well-known") && !url.startsWith("/internal")) {
       return reply.sendFile("index.html");
     }
     return reply.code(404).send({
