@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ExternalLink, FileSpreadsheet, Loader2, Search, Send, Upload, UserPlus, X } from "lucide-react";
 import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -73,6 +74,7 @@ function Passo({ numero, titulo, texto, children, acoes }: { numero: number; tit
 }
 
 export function DisparadorCrmPage() {
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const config = useQuery({ queryKey: ["disparo-crm-config"], queryFn: () => api<Config>("/api/v1/disparo-crm/config"), staleTime: 5 * 60_000 });
   const cfg = config.data?.data;
   const [modo, setModo] = useState<"colar" | "planilha">("colar");
@@ -185,6 +187,7 @@ export function DisparadorCrmPage() {
 
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo="Disparador pelo CRM"
         descricao="Confira telefones no Bwipo, crie ou mova os deals na fase escolhida (com os campos da planilha) e dispare o template de WhatsApp para os selecionados."
@@ -331,8 +334,8 @@ export function DisparadorCrmPage() {
                   {cfg?.disparo.canalConfigurado ? "Sai pelo canal de WhatsApp configurado para disparos." : "Sem canal configurado: sai pelo canal da última conversa de cada contato (contato sem conversa não recebe)."}
                   {" "}Vai para {contatosParaDisparo.length} contato(s) já no CRM entre os marcados; crie os novos antes.
                 </p>
-                <Button type="button" variant="secondary" className="w-full" disabled={ocupado || !template || !contatosParaDisparo.length} onClick={() => {
-                  if (window.confirm(`Disparar o template "${template}" para ${contatosParaDisparo.length} contato(s) pelo CRM?`)) disparar.mutate();
+                <Button type="button" variant="secondary" className="w-full" disabled={ocupado || !template || !contatosParaDisparo.length} onClick={async () => {
+                  if (await confirmar({ titulo: "Disparar o template?", mensagem: `Disparar o template "${template}" para ${contatosParaDisparo.length} contato(s) pelo CRM?`, confirmar: "Disparar", perigo: false })) disparar.mutate();
                 }}>
                   {disparar.isPending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} {disparar.isPending ? "Disparando…" : `Disparar para ${contatosParaDisparo.length}`}
                 </Button>

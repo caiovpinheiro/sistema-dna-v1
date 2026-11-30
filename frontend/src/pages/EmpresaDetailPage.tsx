@@ -3,6 +3,7 @@ import { ChevronRight, Copy, KeyRound, Pencil, Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { CobrancaEmpresa, type ValorEmpresa } from "@/components/cobranca-empresa";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CabecalhoPagina } from "@/components/pagina";
 import { Badge, Button, Card, Input, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -210,6 +211,7 @@ function resumoUso(uso: Company["uso_portal"]) {
 
 function AcessoPortal({ empresaId, emailEmpresa, portal, uso }: { empresaId: string; emailEmpresa: string | null; portal?: Company["portal"]; uso?: Company["uso_portal"] }) {
   const queryClient = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const [email, setEmail] = useState(emailEmpresa ?? "");
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
@@ -230,7 +232,7 @@ function AcessoPortal({ empresaId, emailEmpresa, portal, uso }: { empresaId: str
       } catch (error) {
         // E-mail que já é login de outra empresa: com a confirmação, esta empresa entra pelo mesmo login.
         if (!(error instanceof ApiError) || error.code !== "EMAIL_EM_USO") throw error;
-        if (!window.confirm(`${error.message}\n\nA empresa vai entrar no portal com o mesmo login e a mesma senha. Continuar?`)) throw error;
+        if (!(await confirmar({ titulo: "Usar o mesmo login?", mensagem: `${error.message} A empresa vai entrar no portal com o mesmo login e a mesma senha. Continuar?`, confirmar: "Continuar", perigo: false }))) throw error;
         return enviar(true);
       }
     },
@@ -258,7 +260,7 @@ function AcessoPortal({ empresaId, emailEmpresa, portal, uso }: { empresaId: str
         return await enviar(false);
       } catch (error) {
         if (!(error instanceof ApiError) || error.code !== "EMAIL_EM_USO") throw error;
-        if (!window.confirm(`${error.message}\n\nA empresa vai entrar no portal com o mesmo login e a mesma senha. Continuar?`)) throw new ApiError(409, "EMAIL_EM_USO", "E-mail de acesso não alterado.");
+        if (!(await confirmar({ titulo: "Usar o mesmo login?", mensagem: `${error.message} A empresa vai entrar no portal com o mesmo login e a mesma senha. Continuar?`, confirmar: "Continuar", perigo: false }))) throw new ApiError(409, "EMAIL_EM_USO", "E-mail de acesso não alterado.");
         return enviar(true);
       }
     },
@@ -284,6 +286,7 @@ function AcessoPortal({ empresaId, emailEmpresa, portal, uso }: { empresaId: str
   }
   return (
     <Card className="grid gap-3">
+      {modalConfirmacao}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-[15px] font-bold text-navy-900">Portal de empresas</h2>
@@ -345,8 +348,8 @@ function AcessoPortal({ empresaId, emailEmpresa, portal, uso }: { empresaId: str
       {aviso ? <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{aviso}</p> : null}
       <div>
         {acesso.ativo ? (
-          <Button type="button" variant="secondary" disabled={gerar.isPending} onClick={() => {
-            if (!window.confirm("A senha atual deixa de funcionar. Gerar uma nova para enviar à empresa?")) return;
+          <Button type="button" variant="secondary" disabled={gerar.isPending} onClick={async () => {
+            if (!(await confirmar({ titulo: "Gerar nova senha?", mensagem: "A senha atual deixa de funcionar. Gerar uma nova para enviar à empresa?", confirmar: "Gerar nova senha", perigo: true }))) return;
             setAviso("");
             gerar.mutate(true);
           }}><KeyRound size={16} /> {gerar.isPending ? "Gerando…" : "Gerar nova senha"}</Button>

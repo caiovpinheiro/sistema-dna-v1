@@ -5,6 +5,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { z } from "zod";
+import { useConfirmacao } from "@/components/confirmacao";
 import { EscolherPagadora } from "@/components/escolher-pagadora";
 import { Alerta, CabecalhoPagina } from "@/components/pagina";
 import { Button, Card, Field, Input, Skeleton, Textarea } from "@/components/ui";
@@ -106,6 +107,7 @@ export function EmpresaFormPage() {
     form.reset(limpo as Form);
   }, [current.data, form, id]);
   const queryClient = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const save = useMutation({
     mutationFn: async (values: Form) => {
       const payload: Record<string, unknown> = id ? diferencas(values, base.current) : compact(values);
@@ -116,7 +118,7 @@ export function EmpresaFormPage() {
       } catch (error) {
         // O e-mail novo já é login de outra empresa no portal: só junta com a confirmação de quem está editando.
         if (!(error instanceof ApiError) || error.code !== "LOGIN_EM_USO") throw error;
-        if (!window.confirm(`${error.message}\n\nA empresa vai entrar no portal com o mesmo login e a mesma senha. Continuar?`)) {
+        if (!(await confirmar({ titulo: "Usar o mesmo login?", mensagem: `${error.message} A empresa vai entrar no portal com o mesmo login e a mesma senha. Continuar?`, confirmar: "Continuar", perigo: false }))) {
           throw new ApiError(409, "LOGIN_EM_USO", "E-mail não alterado: o login do portal continua o mesmo.");
         }
         return api<{ id_empresa: string; login_portal?: LoginPortal }>(`/api/v1/empresas/${id}`, { method: "PATCH", body: JSON.stringify({ ...payload, juntar_login: true }) });
@@ -135,6 +137,7 @@ export function EmpresaFormPage() {
   const voltar = id ? `/empresas/${id}` : "/empresas";
   return (
     <form className="mx-auto grid w-full max-w-5xl gap-5" onSubmit={form.handleSubmit((values) => save.mutate(values))}>
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo={id ? "Editar empresa" : "Nova empresa"}
         descricao={id ? "Altere o que precisar; só os campos mudados são gravados." : "Só a razão social é obrigatória; o resto pode ser completado depois."}

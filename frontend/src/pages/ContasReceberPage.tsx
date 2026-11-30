@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, FileText, ListChecks, Plus, RefreshCw, Search, Send, X } from "lucide-react";
 import { useState } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CabecalhoPagina, CampoFiltro, ResumoResultados } from "@/components/pagina";
 import { RelatorioEmpresaPainel } from "@/components/relatorio-empresa";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton } from "@/components/ui";
@@ -70,6 +71,7 @@ function monthEnd() {
 
 export function ContasReceberPage() {
   const client = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const [de, setDe] = useState(monthStart());
   const [ate, setAte] = useState(monthEnd());
   const [situacao, setSituacao] = useState("");
@@ -333,6 +335,7 @@ export function ContasReceberPage() {
 
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo="Contas a receber"
         descricao="Cobranças enviadas ao Asaas: gere uma cobrança avulsa, envie o relatório, dê baixa e emita a nota fiscal."
@@ -550,8 +553,8 @@ export function ContasReceberPage() {
                 texto="Com o serviço e o ISS sugeridos pelos contratos do mês. Cobranças que já têm nota ficam de fora; sem contrato no mês, a tela avisa para emitir pela linha."
                 alcance={paraNota.length}
                 total={selecionadas.length}
-                onEscolher={() => {
-                  if (window.confirm(`Emitir a nota fiscal de ${paraNota.length} cobrança(s) no Asaas?`)) executar("nota");
+                onEscolher={async () => {
+                  if (await confirmar({ titulo: "Emitir notas fiscais?", mensagem: `Emitir a nota fiscal de ${paraNota.length} cobrança(s) no Asaas?`, confirmar: "Emitir notas", perigo: false })) executar("nota");
                 }}
               />
               <OpcaoLote

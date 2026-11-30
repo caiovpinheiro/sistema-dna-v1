@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, FileText, ListChecks, Loader2, Receipt, Search, Send, Wallet, X } from "lucide-react";
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Paginacao } from "@/components/paginacao";
 import { Alerta, CabecalhoPagina, CampoFiltro, ResumoResultados } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton, cn } from "@/components/ui";
@@ -176,6 +177,7 @@ function fechamento(valor: string | null) {
 
 export function GerarFaturamentoPage() {
   const client = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const inicial = { mes: nowMonth(), ano: nowYear(), status: "3" };
   const [busca, setBusca] = useState(inicial);
   const [rodada, setRodada] = useState(0);
@@ -267,12 +269,13 @@ export function GerarFaturamentoPage() {
   const paginaMarcada = itens.length > 0 && itens.every((item) => marcadas.includes(item.id_empresa));
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo="Gerar faturamento"
         descricao="Calcula quanto cada empresa deve no mês e envia o relatório com o boleto do Asaas."
         acoes={(
-          <Button type="button" variant="secondary" disabled={boletos.isPending} onClick={() => {
-            if (window.confirm(`Gerar os boletos de ${busca.mes}/${busca.ano} no Asaas para as faturas em aberto que ainda não têm cobrança?`)) boletos.mutate();
+          <Button type="button" variant="secondary" disabled={boletos.isPending} onClick={async () => {
+            if (await confirmar({ titulo: `Gerar os boletos de ${busca.mes}/${busca.ano}?`, mensagem: "No Asaas, para as faturas em aberto que ainda não têm cobrança.", confirmar: "Gerar boletos", perigo: false })) boletos.mutate();
           }}><Receipt size={16} /> {boletos.isPending ? "Gerando…" : "Gerar boletos do mês"}</Button>
         )}
       />

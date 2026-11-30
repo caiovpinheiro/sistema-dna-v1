@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Upload } from "lucide-react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta } from "@/components/pagina";
 import { Badge, Card, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -108,6 +109,7 @@ function AcoesArquivo({ idCandidato, tipo, nome, doc }: { idCandidato: string; t
   const client = useQueryClient();
   const campo = useRef<HTMLInputElement>(null);
   const [erro, setErro] = useState("");
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const enviar = useMutation({
     mutationFn: async (arquivo: File) => api<Documento>(`/api/v1/candidatos/${idCandidato}/documentos/${tipo}/arquivo`, {
       method: "PUT",
@@ -120,18 +122,19 @@ function AcoesArquivo({ idCandidato, tipo, nome, doc }: { idCandidato: string; t
     onError: (error) => setErro(error instanceof ApiError || error instanceof Error ? error.message : "Não foi possível enviar o arquivo."),
   });
 
-  function escolher(event: ChangeEvent<HTMLInputElement>) {
+  async function escolher(event: ChangeEvent<HTMLInputElement>) {
     const arquivo = event.target.files?.[0];
     event.target.value = "";
     if (!arquivo) return;
     if (arquivo.size > TAMANHO_MAXIMO) return setErro("O arquivo passa de 5 MB.");
-    if (doc?.tem_arquivo && !window.confirm(`Trocar o arquivo de ${nome}? O arquivo atual será substituído por "${arquivo.name}".`)) return;
+    if (doc?.tem_arquivo && !(await confirmar({ titulo: `Trocar o arquivo de ${nome}?`, mensagem: `O arquivo atual será substituído por "${arquivo.name}".`, confirmar: "Trocar arquivo", perigo: true }))) return;
     setErro("");
     enviar.mutate(arquivo);
   }
 
   return (
     <span className="grid justify-items-start gap-1 sm:justify-items-end">
+      {modalConfirmacao}
       <span className="flex flex-wrap items-center gap-2">
         {doc?.tem_arquivo ? (
           <a className="acao acao-cyan inline-flex w-fit items-center gap-1" href={`/api/v1/candidatos/${idCandidato}/documentos/${doc.id}/arquivo`} target="_blank" rel="noreferrer">

@@ -1,6 +1,6 @@
 # Agente — Vagas
 
-> Última revisão: 2026-11-26 (Fase 3 do MCP: CadastroService.modelosSomenteLeitura para o MCP)
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: CadastroService.modelosSomenteLeitura para o MCP)
 
 ## Para que serve
 
@@ -126,7 +126,7 @@ Menu: `vagaLinks` em `frontend/src/components/shell.tsx` (linhas 36-39). Para li
 - **Situação** (`lib/vaga-status.ts`):
   - os códigos do Lightsail viram 4 status: aberta = 0, 3, 4, 5, 9; pausada = 8; contratada = 1; fechada = 2, 6, 7 (código desconhecido ou nulo conta como fechada);
   - ao mudar de status, grava o código padrão (aberta 0, pausada 8, contratada 1, fechada 6). Se o status não mudou, mantém o código atual (`codigoParaStatus`).
-- **Mudança de status**: grava só em `dna_work.vaga` e em seguida alinha `public.vaga` (a vaga entra ou sai da Triagem na hora). A lista pede confirmação ("Mudar X de A para B?"); a ficha usa `window.confirm` para Fechar/Reabrir.
+- **Mudança de status**: grava só em `dna_work.vaga` e em seguida alinha `public.vaga` (a vaga entra ou sai da Triagem na hora). A lista pede confirmação ("Mudar X de A para B?"); a ficha pede confirmação em modal da página para Fechar/Reabrir.
 - **Outras edições** (cargo, salário, horário, benefícios…): vão para `dna_work.vaga` e `public.vaga`.
   - Mudar algum campo de horário recalcula `semanas_inicio`/`semanas_fim` e a grade do espelho (`horarioAlinhado` mantém o texto antigo quando só muda emoji para "?").
   - Benefícios vão para `dna_work.vaga.beneficios_texto` e `public.vaga.beneficios`.

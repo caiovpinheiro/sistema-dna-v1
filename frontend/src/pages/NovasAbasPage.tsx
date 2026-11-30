@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ExternalLink, Loader2, Pencil, Plus, Save, Search, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Paginacao } from "@/components/paginacao";
 import { Alerta, CabecalhoPagina, CampoFiltro, ResumoResultados } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton, Textarea } from "@/components/ui";
@@ -348,6 +349,7 @@ export function ConsultarModelosPage() {
   const consulta = Object.fromEntries(params.entries());
   const [cargo, setCargo] = useState(params.get("cargo") ?? "");
   const client = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const result = useQuery({
     queryKey: ["modelos-consulta", consulta],
     queryFn: () => api<ModeloConsulta[]>(`/api/v1/vagas/modelos?${new URLSearchParams(consulta)}`),
@@ -374,13 +376,14 @@ export function ConsultarModelosPage() {
     if (next.toString() === params.toString()) void result.refetch();
     else setParams(next);
   }
-  function confirmarApagar(item: ModeloConsulta) {
-    if (window.confirm(`Apagar o modelo ${item.cargo} (${item.tipo_vaga})? As vagas já abertas não mudam.`)) apagar.mutate(item.vaga_id);
+  async function confirmarApagar(item: ModeloConsulta) {
+    if (await confirmar({ titulo: `Apagar o modelo ${item.cargo} (${item.tipo_vaga})?`, mensagem: "As vagas já abertas não mudam.", confirmar: "Apagar", perigo: true })) apagar.mutate(item.vaga_id);
   }
   const linhas = result.data?.data ?? [];
   const filtrando = Boolean(params.get("cargo") || params.get("tipo"));
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo="Modelos de vaga"
         descricao="Um modelo por cargo e modalidade, para todas as empresas. Ao abrir uma vaga, o modelo preenche tudo menos a empresa."

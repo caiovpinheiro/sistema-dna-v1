@@ -1,6 +1,6 @@
 # Agente — Empresas
 
-> Última revisão: 2026-11-26 (commit "Login do portal compartilhado não é renomeado e a ficha troca o e-mail de acesso"); (Fase 3 do MCP: nota sobre o consumo pelo MCP)
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (commit "Login do portal compartilhado não é renomeado e a ficha troca o e-mail de acesso"); (Fase 3 do MCP: nota sobre o consumo pelo MCP)
 
 ## Para que serve
 
@@ -90,7 +90,7 @@ Serviços externos: nenhum.
 - **Portal** (lista): "Sem login" = sem usuário ativo; "Nunca acessou" = tem usuário ativo e nenhum `ultimo_login`; data = última entrada/uso. Filtro `acesso` usa as mesmas regras (`empresa.repository.ts:35–53`, `:133–135`).
 - **Gerar acesso ao portal** (`empresa.service.ts:105`):
   - Já tem usuário ativo e não pediu `redefinir` → 409 `ACESSO_EXISTENTE`.
-  - `redefinir: true` → nova senha (12 caracteres: 8 letras + 4 números, sem caracteres ambíguos) no mesmo usuário; a anterior deixa de valer. A tela pede confirmação (`window.confirm`).
+  - `redefinir: true` → nova senha (12 caracteres: 8 letras + 4 números, sem caracteres ambíguos) no mesmo usuário; a anterior deixa de valer. A tela pede confirmação (modal da página).
   - Novo acesso: e-mail do corpo ou o da empresa; inválido → 422 `EMAIL_INVALIDO`; e-mail já usado por login ativo de outra empresa → 409 `EMAIL_EM_USO` (mensagem com as empresas do login); a tela pergunta e reenvia com `juntar: true`, que só cria o vínculo da empresa nesse login (sem senha nova, resposta com `juntado: true` e `empresas`). Nome do usuário: responsável, fantasia ou razão social (o primeiro com 2+ letras). Insert/updates em transação.
   - A senha **só volta na resposta do POST**: a tela mostra a senha a partir dessa resposta, em estado local, com "Copie agora. Por segurança, ela não fica salva." Ao reabrir a ficha, aparecem só o e-mail e "Gerar nova senha".
   - No banco fica só `senha_hash` (Argon2id); `senha_u` (MD5) é gravado vazio, porque o portal confere o Argon2id primeiro. Fica com `atualiza_senha = 1` (no update e no insert): logo depois do login, o portal de empresas mostra "Crie uma senha nova" e volta `atualiza_senha` para 0.

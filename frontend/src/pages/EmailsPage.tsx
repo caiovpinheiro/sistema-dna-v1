@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Mail, Plus, Save, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CabecalhoPagina } from "@/components/pagina";
 import { Button, Card, Empty, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -127,6 +128,7 @@ function abrirModelo(valor: string) {
 
 export function EmailsPage() {
   const client = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const lista = useQuery({ queryKey: ["emails-modelo"], queryFn: () => api<Modelo[]>("/api/v1/emails") });
   const modelos = lista.data?.data ?? [];
   const [id, setId] = useState<number | null>(null);
@@ -218,6 +220,7 @@ export function EmailsPage() {
 
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo="E-mails"
         descricao="Modelos dos e-mails que o sistema envia sozinho. Escolha o modelo, ajuste o texto com os campos variáveis e confira a prévia antes de salvar."
@@ -288,7 +291,7 @@ export function EmailsPage() {
                 {erro ? <Alerta>{erro}</Alerta> : null}
                 {aviso ? <Alerta tom="info">{aviso}</Alerta> : null}
                 <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-4">
-                  <Button type="button" variant="secondary" className="text-rose-700" disabled={excluir.isPending} onClick={() => { if (window.confirm(`Excluir o modelo ${nome}?`)) excluir.mutate(); }}><Trash2 size={16} /> Excluir modelo</Button>
+                  <Button type="button" variant="secondary" className="text-rose-700" disabled={excluir.isPending} onClick={async () => { if (await confirmar({ titulo: "Excluir o modelo?", mensagem: `Excluir o modelo ${nome}?`, confirmar: "Excluir", perigo: true })) excluir.mutate(); }}><Trash2 size={16} /> Excluir modelo</Button>
                   <Button type="button" disabled={salvar.isPending || !nome.trim() || !assunto.trim() || !texto.trim()} onClick={() => salvar.mutate()}><Save size={16} /> {salvar.isPending ? "Salvando…" : "Salvar alterações"}</Button>
                 </div>
               </Card>

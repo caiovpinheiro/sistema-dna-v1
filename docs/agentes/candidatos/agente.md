@@ -1,6 +1,6 @@
 # Agente — Candidatos
 
-> Última revisão: 2026-11-26 (Fase 3 do MCP: nota sobre o consumo pelo MCP)
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: nota sobre o consumo pelo MCP)
 
 ## Para que serve
 
@@ -106,7 +106,7 @@ Variáveis de config que mudam a lista: `CONTRATACAO_STATUS_ATIVO` (padrão 1) e
   - nada é gravado: nem a carta nem os campos editados.
 - **Arquivo dos documentos** (botões "Anexar arquivo" / "Trocar arquivo" em cada linha de "Documentos do candidato"):
   - aceita PDF, PNG, JPG e WEBP até 5 MB; o tipo é conferido pelos bytes (`detectarTipo` de `lib/curriculo/arquivo.ts`), não pela extensão. Outro tipo → 415 `TIPO_NAO_ACEITO`; maior → 413 `ARQUIVO_GRANDE`; candidato inexistente → 404;
-  - trocar pede confirmação (`window.confirm`) e **substitui** o arquivo anterior, que não fica guardado;
+  - trocar pede confirmação (modal da página) e **substitui** o arquivo anterior, que não fica guardado;
   - grava `arquivo`, `arquivo_nome`, `arquivo_tipo`, `origem = 'ficha'` ("Enviado na ficha") e `atualizado_em`; o valor e os dados vindos do TCE continuam;
   - só no Postgres: o arquivo do sistema antigo (Lightsail) não é tocado.
 - **Permissão**: todas as rotas `/api/v1/candidatos*` (inclusive `acesso-lms`) exigem a página `candidatos` ou admin (`lib/paginas.ts:32`). A seção "Processos seletivos" da ficha chama `/api/v1/processos`, que exige a página `processos`.

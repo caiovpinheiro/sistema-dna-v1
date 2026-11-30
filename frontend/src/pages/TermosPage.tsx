@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useConfirmacao } from "@/components/confirmacao";
 import { GeradorTce } from "@/components/gerador-tce";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Skeleton, cn } from "@/components/ui";
@@ -99,6 +100,7 @@ export function TermosPage() {
   const [params, setParams] = useSearchParams();
   const [erro, setErro] = useState("");
   const client = useQueryClient();
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const status = params.get("status") ?? "";
   const query = useQuery({
     queryKey: ["termos", status],
@@ -125,14 +127,15 @@ export function TermosPage() {
       setErro("Não foi possível copiar o link. Copie pelo endereço que aparece ao abrir o termo.");
     }
   }
-  function pedirExclusao(row: Termo) {
+  async function pedirExclusao(row: Termo) {
     const nome = row.candidato_nome || row.nome;
-    if (!window.confirm(`Excluir o TCE de ${nome}?`)) return;
+    if (!(await confirmar({ titulo: "Excluir o TCE?", mensagem: `Excluir o TCE de ${nome}?`, confirmar: "Excluir", perigo: true }))) return;
     excluir.mutate(row.id);
   }
   const statusOpcoes = FILTROS_STATUS.map((item) => ({ ...item, contagem: item.id === status && !query.isLoading && !query.isError ? rows.length : undefined }));
   return (
     <div className="grid gap-5">
+      {modalConfirmacao}
       <CabecalhoPagina
         titulo="Termos de estágio"
         descricao="TCEs gerados, enviados à ZapSign e assinados. Abra um termo para conferir o PDF e enviar para assinatura."

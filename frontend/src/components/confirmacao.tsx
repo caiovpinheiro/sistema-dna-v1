@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { Button } from "@/components/ui";
 
 /**
- * Confirmação dentro da página (no lugar do window.confirm do navegador), no visual do painel.
+ * Confirmação dentro da página (no lugar da caixa de confirmação nativa do navegador), no visual do painel.
  * Uso: const [confirmar, modal] = useConfirmacao(); … if (await confirmar({ titulo, mensagem })) acao(); … {modal}
  * Esc ou clique fora cancelam; o foco começa em "Cancelar" (a opção segura).
  */

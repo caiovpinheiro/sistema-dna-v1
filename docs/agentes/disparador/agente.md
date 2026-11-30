@@ -1,6 +1,6 @@
 # Agente — Disparador
 
-> Última revisão: 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
 
 ## Para que serve
 

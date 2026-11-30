@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, Check, Copy, CopyPlus, Plug, Plus, ShieldCheck, UserMinus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CampoFiltro, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -200,6 +201,7 @@ function DetalheIntegracao({ id, onMudou, onAbrir }: { id: string; onMudou: () =
   const [aviso, setAviso] = useState("");
   const [copiado, setCopiado] = useState(false);
   const [duplicando, setDuplicando] = useState(false);
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const d = det.data?.data;
   const salvaEm = (r: { data: Detalhe }, texto: string) => { client.setQueryData(["mcp", "integracao", id], r); setAviso(texto); onMudou(); };
   const ativar = useMutation({ mutationFn: (ativa: boolean) => api<Detalhe>(`${BASE}/integracoes/${id}/ativa`, { method: "POST", body: JSON.stringify({ ativa }) }), onSuccess: (r) => salvaEm(r, r.data.ativa ? "Integração ativada." : "Integração desativada: as conexões foram encerradas.") });
@@ -212,6 +214,7 @@ function DetalheIntegracao({ id, onMudou, onAbrir }: { id: string; onMudou: () =
   if (!d || !cat.data) return <Alerta>Não foi possível carregar a integração.</Alerta>;
   return (
     <Card className="grid gap-5">
+      {modalConfirmacao}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold text-navy-900">{d.nome} {d.ativa ? <Badge value="ativa">Ativa</Badge> : <Badge value="encerrada">Desativada</Badge>}</h2>
@@ -219,7 +222,7 @@ function DetalheIntegracao({ id, onMudou, onAbrir }: { id: string; onMudou: () =
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="secondary" onClick={() => setDuplicando((v) => !v)}><CopyPlus size={16} /> Duplicar</Button>
-          <Button type="button" variant="secondary" disabled={revogar.isPending || !d.conexoesAtivas} onClick={() => { if (window.confirm("Revogar TODAS as conexões desta integração? Todos terão de autorizar de novo.")) revogar.mutate(); }}><Ban size={16} /> Revogar conexões ({d.conexoesAtivas})</Button>
+          <Button type="button" variant="secondary" disabled={revogar.isPending || !d.conexoesAtivas} onClick={async () => { if (await confirmar({ titulo: "Revogar TODAS as conexões desta integração?", mensagem: "Todos terão de autorizar de novo.", confirmar: "Revogar", perigo: true })) revogar.mutate(); }}><Ban size={16} /> Revogar conexões ({d.conexoesAtivas})</Button>
           <Button type="button" variant={d.ativa ? "danger" : "primary"} disabled={ativar.isPending} onClick={() => ativar.mutate(!d.ativa)}>{d.ativa ? "Desativar" : "Ativar"}</Button>
         </div>
       </div>
@@ -359,6 +362,7 @@ function LinhaColaborador({ d, c, cat, onMudou }: { d: Detalhe; c: Vinculo; cat:
   const [cands, setCands] = useState<Array<{ id: string; nome: string | null }>>([]);
   const [emps, setEmps] = useState<Array<{ id: string; nome: string | null }>>([]);
   const [aberto, setAberto] = useState(false);
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const regs = useQuery({ queryKey: ["mcp", "registros", d.id, c.id], enabled: aberto && c.abrangencia === "autorizados", queryFn: () => api<{ candidatos: Array<{ id: string; nome: string | null }>; empresas: Array<{ id: string; nome: string | null }> }>(`${BASE}/integracoes/${d.id}/colaboradores/${c.id}/registros`) });
   useEffect(() => { if (regs.data) { setCands(regs.data.data.candidatos); setEmps(regs.data.data.empresas); } }, [regs.data]);
   const salvar = useMutation({
@@ -373,6 +377,7 @@ function LinhaColaborador({ d, c, cat, onMudou }: { d: Detalhe; c: Vinculo; cat:
   const info = cat.abrangencias.find((a) => a.id === abr);
   return (
     <div className="rounded-lg border border-slate-200">
+      {modalConfirmacao}
       <button type="button" aria-expanded={aberto} onClick={() => setAberto((v) => !v)} className="grid w-full gap-1 px-3 py-2.5 text-left hover:bg-slate-50 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
         <span className="grid min-w-0"><span className="text-sm font-semibold text-navy-900">{c.nome}</span><span className="truncate text-xs text-slate-500">{c.email}</span></span>
         <span className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -417,7 +422,7 @@ function LinhaColaborador({ d, c, cat, onMudou }: { d: Detalhe; c: Vinculo; cat:
           <div className="flex flex-wrap justify-between gap-2">
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="secondary" disabled={revogar.isPending || !c.conexoesAtivas} onClick={() => revogar.mutate()}><Ban size={16} /> Revogar conexões</Button>
-              <Button type="button" variant="secondary" disabled={remover.isPending} onClick={() => { if (window.confirm(`Desvincular ${c.nome} desta integração?`)) remover.mutate(); }}><UserMinus size={16} /> Desvincular</Button>
+              <Button type="button" variant="secondary" disabled={remover.isPending} onClick={async () => { if (await confirmar({ titulo: "Desvincular colaborador?", mensagem: `Desvincular ${c.nome} desta integração?`, confirmar: "Desvincular", perigo: true })) remover.mutate(); }}><UserMinus size={16} /> Desvincular</Button>
             </div>
             <Button type="button" disabled={salvar.isPending} onClick={() => salvar.mutate()}>{salvar.isPending ? "Salvando…" : "Salvar acesso"}</Button>
           </div>
@@ -499,6 +504,7 @@ function VisaoColaborador({ id }: { id: string }) {
   const client = useQueryClient();
   const v = useQuery({ queryKey: ["mcp", "colaborador", id], queryFn: () => api<VisaoUsuario>(`${BASE}/colaboradores/${id}`) });
   const [aviso, setAviso] = useState("");
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   const revogar = useMutation({
     mutationFn: (integ: string | null) => api<{ revogados: number }>(integ ? `${BASE}/integracoes/${integ}/revogar` : `${BASE}/colaboradores/${id}/revogar`, { method: "POST", body: JSON.stringify(integ ? { usuario: id } : {}) }),
     onSuccess: async (r) => { setAviso(`${r.data.revogados} conexão(ões) revogada(s).`); await client.invalidateQueries({ queryKey: ["mcp"] }); },
@@ -508,9 +514,10 @@ function VisaoColaborador({ id }: { id: string }) {
   const { usuario, integracoes } = v.data.data;
   return (
     <Card className="grid gap-5">
+      {modalConfirmacao}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><h2 className="text-lg font-bold text-navy-900">{usuario.nome}</h2><p className="text-xs text-slate-500">{usuario.email}{usuario.admin ? " · administrador" : ""}{usuario.ativo ? "" : " · bloqueado no painel"}</p></div>
-        <Button type="button" variant="danger" disabled={revogar.isPending || !integracoes.length} onClick={() => { if (window.confirm(`Revogar TODAS as conexões de ${usuario.nome}?`)) revogar.mutate(null); }}><Ban size={16} /> Revogar todas as conexões</Button>
+        <Button type="button" variant="danger" disabled={revogar.isPending || !integracoes.length} onClick={async () => { if (await confirmar({ titulo: "Revogar todas as conexões?", mensagem: `Revogar TODAS as conexões de ${usuario.nome}?`, confirmar: "Revogar", perigo: true })) revogar.mutate(null); }}><Ban size={16} /> Revogar todas as conexões</Button>
       </div>
       {aviso ? <Alerta tom="info">{aviso}</Alerta> : null}
       {erroDe(revogar.error) ? <Alerta>{erroDe(revogar.error)}</Alerta> : null}

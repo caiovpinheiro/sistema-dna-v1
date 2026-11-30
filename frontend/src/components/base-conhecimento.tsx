@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, BookOpen, CopyPlus, FileText, History, Plus, Save, Search, Send, Tags } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useConfirmacao } from "@/components/confirmacao";
 import { Markdown } from "@/components/markdown";
 import { Alerta, CampoFiltro, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
@@ -115,6 +116,7 @@ function Editor({ id, onCriado }: { id?: string; onCriado: (id: string) => void 
   const [aviso, setAviso] = useState("");
   const [historico, setHistorico] = useState(false);
   const [duplicando, setDuplicando] = useState("");
+  const [confirmar, modalConfirmacao] = useConfirmacao();
   useEffect(() => { if (d) setF(formDe(d)); }, [d]);
   const atualizar = async (detalhe?: Detalhe) => { if (detalhe) client.setQueryData(["kb", "artigo", detalhe.id], { success: true, data: detalhe }); await client.invalidateQueries({ queryKey: ["kb", "artigos"] }); };
   const conteudo = () => ({ titulo: f.titulo, resumo: f.resumo || null, conteudo: f.conteudo, tags: csv(f.tags), palavras_chave: csv(f.palavras), referencia: f.referencia || null, fonte: f.fonte || null, nota: f.nota || null });
@@ -144,6 +146,7 @@ function Editor({ id, onCriado }: { id?: string; onCriado: (id: string) => void 
   const togg = (lista: string[], v: string) => (lista.includes(v) ? lista.filter((x) => x !== v) : [...lista, v]);
   return (
     <Card className="grid gap-5">
+      {modalConfirmacao}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold text-navy-900"><FileText size={18} /> {id ? (d?.rascunho?.titulo ?? d?.publicada?.titulo) : "Novo artigo"}</h2>
@@ -162,8 +165,8 @@ function Editor({ id, onCriado }: { id?: string; onCriado: (id: string) => void 
             <Button type="button" variant="secondary" onClick={() => setDuplicando(duplicando ? "" : `${d.slug}-copia`.slice(0, 120))}><CopyPlus size={16} /> Duplicar</Button>
             {d.status === "arquivado"
               ? <Button type="button" variant="secondary" disabled={pendente} onClick={() => acao.mutate({ url: "/reativar" })}><ArchiveRestore size={16} /> Reativar</Button>
-              : <Button type="button" variant="secondary" disabled={pendente} onClick={() => { if (window.confirm("Arquivar este artigo? Ele sai das buscas e consultas pelo MCP.")) acao.mutate({ url: "/arquivar" }); }}><Archive size={16} /> Arquivar</Button>}
-            <Button type="button" disabled={pendente || !d.rascunho} title={d.rascunho ? "" : "Não há rascunho novo para publicar"} onClick={() => { if (window.confirm(`Publicar a versão ${d.rascunho?.versao}? Ela substitui o conteúdo vigente na próxima consulta.`)) acao.mutate({ url: "/publicar", body: { versao: d.rascunho?.versao } }); }}><Send size={16} /> Publicar</Button>
+              : <Button type="button" variant="secondary" disabled={pendente} onClick={async () => { if (await confirmar({ titulo: "Arquivar este artigo?", mensagem: "Ele sai das buscas e consultas pelo MCP.", confirmar: "Arquivar", perigo: true })) acao.mutate({ url: "/arquivar" }); }}><Archive size={16} /> Arquivar</Button>}
+            <Button type="button" disabled={pendente || !d.rascunho} title={d.rascunho ? "" : "Não há rascunho novo para publicar"} onClick={async () => { if (await confirmar({ titulo: `Publicar a versão ${d.rascunho?.versao}?`, mensagem: "Ela substitui o conteúdo vigente na próxima consulta.", confirmar: "Publicar", perigo: false })) acao.mutate({ url: "/publicar", body: { versao: d.rascunho?.versao } }); }}><Send size={16} /> Publicar</Button>
           </div>
         ) : null}
       </div>
@@ -175,7 +178,7 @@ function Editor({ id, onCriado }: { id?: string; onCriado: (id: string) => void 
           <Button type="submit" disabled={pendente}>Duplicar como rascunho</Button>
         </form>
       ) : null}
-      {historico && d ? <Historico id={d.id} publicada={d.versao_publicada} onRestaurar={(v) => { if (window.confirm(`Restaurar a versão ${v} como novo rascunho?`)) acao.mutate({ url: `/versoes/${v}/restaurar` }); }} /> : null}
+      {historico && d ? <Historico id={d.id} publicada={d.versao_publicada} onRestaurar={async (v) => { if (await confirmar({ titulo: `Restaurar a versão ${v}?`, mensagem: `A versão ${v} volta como novo rascunho.`, confirmar: "Restaurar", perigo: false })) acao.mutate({ url: `/versoes/${v}/restaurar` }); }} /> : null}
 
       <Secao titulo="Conteúdo" texto="Título, resumo e texto em Markdown. Salvar cria ou atualiza o rascunho; a versão publicada só muda ao publicar.">
         <div className="grid gap-3 sm:grid-cols-2">

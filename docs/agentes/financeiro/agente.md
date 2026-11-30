@@ -1,6 +1,6 @@
 # Agente — Financeiro
 
-> Última revisão: 2026-11-25 (empresa cobrada pelo CNPJ de outra: campo "Cobrar pelo CNPJ de", cópia das condições de cobrança e CNPJ de quem paga nos documentos)
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-25 (empresa cobrada pelo CNPJ de outra: campo "Cobrar pelo CNPJ de", cópia das condições de cobrança e CNPJ de quem paga nos documentos)
 
 ## Para que serve
 

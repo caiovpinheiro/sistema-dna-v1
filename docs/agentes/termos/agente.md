@@ -1,6 +1,6 @@
 # Agente — Termos e documentos
 
-> Última revisão: 2026-11-26 (sem o botão "Corrigir PDFs antigos" e a rota `refazer-pdfs`; TCE sem texto pela metade: jornada e outros campos longos quebram em 2 ou 3 linhas no Anexo I, endereços em 2 linhas na página 1 e a célula do aditivo em até 4 linhas)
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (sem o botão "Corrigir PDFs antigos" e a rota `refazer-pdfs`; TCE sem texto pela metade: jornada e outros campos longos quebram em 2 ou 3 linhas no Anexo I, endereços em 2 linhas na página 1 e a célula do aditivo em até 4 linhas)
 
 ## Para que serve
 

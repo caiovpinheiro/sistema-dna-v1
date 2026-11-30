@@ -1,6 +1,6 @@
 # Agente — E-mails
 
-> Última revisão: 2026-11-13 (commit "Repagina as telas restantes no padrão novo")
+> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Repagina as telas restantes no padrão novo")
 
 ## Para que serve
 
@@ -50,7 +50,7 @@ Serviço externo (no envio, fora desta tela): **Mailjet**, variáveis `MAILJET_A
 - `{{...}}` que não estão em `CAMPOS` são salvos como estão (não viram token) e aparecem na lista de campos com o nome cru.
 - Validação: rota exige `assunto` 1–300, `texto` 1–100.000, `descricao` 1–120, `vinculo` inteiro positivo; o botão Salvar fica desabilitado com nome, assunto ou mensagem vazios.
 - Nome repetido em outro vínculo → 409 `MODELO_REPETIDO` "Já existe um modelo com esse nome."; vínculo ou e-mail inexistente → 404 `MODELO_NAO_ENCONTRADO`.
-- Excluir pede `window.confirm` e é definitivo (DELETE real no banco).
+- Excluir pede confirmação (modal da página) e é definitivo (DELETE real no banco).
 - Prévia: iframe com `sandbox=""` (sem scripts), cores seguem o tema (`localStorage["dnawork-tema"]`, evento `dnawork-tema`). "De" mostra `remetente` ou `documentos@dnawork.ai`; "Para" é um endereço fictício fixo. Os valores de exemplo editados ficam só na tela.
 - No envio (`enviarModelo`), o modelo é buscado por `emailsvinculo.descricao` exato; os tokens são trocados pelos valores passados pelo serviço; o remetente é `remetente_jetmail` ou `MAILJET_FROM`; destinatários repetidos são ignorados.
 
