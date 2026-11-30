@@ -18,21 +18,23 @@ const conversa = (id: string, atendente: typeof EDU, contato: string, extra: Rec
   assignedToId: atendente.id, assignedTo: atendente, contact: { id: `ct-${id}`, name: contato, phone: "5511988887777" },
   lastMessagePreview: { content: "Oi, meu telefone é 11 98888-7777", direction: "in" }, ...extra,
 });
+const FILA_IA = Array.from({ length: 300 }, (_, i) => conversa(`conv-fila-${i}`, IA, `Fila ${i}`, { lastMessageDirection: "out" }));
 const CONVERSAS = [
-  conversa("conv-maria", EDU, "Maria Souza"),
-  conversa("conv-joao", EDU, "João Lima", { status: "RESOLVED", lastMessageDirection: "out" }),
-  conversa("conv-paula", DIO, "Paula Rocha"),
+  ...FILA_IA,
+  conversa("conv-maria", EDU, "Maria Souza", { lastInboundAt: "2026-11-29T08:00:00.000Z" }),
+  conversa("conv-joao", EDU, "João Lima", { status: "RESOLVED", lastMessageDirection: "out", closedAt: new Date().toISOString() }),
+  conversa("conv-paula", DIO, "Paula Rocha", { lastInboundAt: "2026-11-27T08:00:00.000Z" }),
   conversa("conv-ket", KET, "Carlos Dias"),
-  conversa("conv-ia", IA, "Robô Teste"),
+  conversa("conv-ia", IA, "Robô Teste", { lastInboundAt: "2026-11-28T08:00:00.000Z" }),
 ];
-let ignorarFiltro = false;
+let filtroFunciona = false; // o CRM real ignora assignedToId
 let crm: http.Server;
 let amb: Ambiente;
 let edu: UsuarioTeste; let ketly: UsuarioTeste; let ze: UsuarioTeste;
 let tEdu: string; let tKetly: string; let tZe: string;
 let admin: string;
 const SLUG = "crm";
-const FERRAMENTAS = ["crm_meu_usuario", "crm_meus_atendimentos", "crm_conversa_candidato"];
+const FERRAMENTAS = ["crm_meu_usuario", "crm_meus_atendimentos", "crm_conversa_candidato", "crm_funil", "crm_sem_resposta", "crm_desempenho"];
 
 before(async () => {
   crm = http.createServer((req, res) => {
@@ -52,6 +54,25 @@ before(async () => {
         hasMore: false, canReply: true, session: { active: true, expiresAt: "2026-12-01T09:03:00.000Z" }, conversaPedida: msgs[1],
       });
     }
+    if (url.pathname === "/api/pipelines") {
+      return json(200, [{ id: "p-cand", number: 2, name: "Candidaturas", stages: [
+        { id: "s-atend", name: "Atendimento Candidatura", position: 4 },
+        { id: "s-aguard", name: "Candidatura aguardando resposta", position: 5 },
+        { id: "s-entrev", name: "Entrevista agendada", position: 9 },
+        { id: "s-ganho", name: "Ganho", position: 15 },
+      ] }, { id: "p-b2b", number: 3, name: "B2B", stages: [{ id: "s-prospect", name: "Prospect", position: 0 }] }]);
+    }
+    if (url.pathname === "/api/deals" && url.searchParams.get("stageId")) {
+      const porEtapa = [
+        { id: "d1", number: 86915, contactId: "ct-conv-maria", stageId: "s-aguard", contact: { name: "Maria Souza" } },
+        { id: "d2", number: 50001, contactId: "ct-conv-joao", stageId: "s-aguard", contact: { name: "João Lima" } },
+        { id: "d3", number: 77001, contactId: "ct-conv-paula", stageId: "s-entrev", contact: { name: "Paula Rocha" } },
+        { id: "d4", number: 90001, contactId: "ct-conv-ia", stageId: "s-entrev", contact: { name: "Robô Teste" } },
+        { id: "d5", number: 60001, contactId: "ct-conv-ket", stageId: "s-atend", contact: { name: "Carlos Dias" } },
+      ].filter((d) => d.stageId === url.searchParams.get("stageId"));
+      const perPage = Number(url.searchParams.get("perPage") ?? 30);
+      return json(200, { items: porEtapa.slice(0, perPage), total: porEtapa.length, hasMore: false });
+    }
     if (url.pathname === "/api/deals") {
       const negocios = [
         { id: "d-maria", number: 86915, title: "Maria Souza", status: "OPEN", contactId: "ct-conv-maria", contact: { name: "Maria Souza" }, stage: { name: "Atendimento", pipeline: { name: "Candidatos" } } },
@@ -66,11 +87,14 @@ before(async () => {
       const contato = url.searchParams.get("contactId");
       if (contato) itens = itens.filter((c) => c.contact.id === contato);
       const atendente = url.searchParams.get("assignedToId");
-      if (atendente && !ignorarFiltro) itens = itens.filter((c) => c.assignedToId === atendente);
-      if (url.searchParams.get("status") === "OPEN") itens = itens.filter((c) => c.status === "OPEN");
+      if (atendente && filtroFunciona) itens = itens.filter((c) => c.assignedToId === atendente);
+      const status = url.searchParams.get("status");
+      if (status) itens = itens.filter((c) => c.status === status);
       const busca = url.searchParams.get("search")?.toLowerCase();
       if (busca) itens = itens.filter((c) => c.contact.name.toLowerCase().includes(busca) || c.contact.phone.includes(busca));
-      return json(200, { items: itens.slice(0, Number(url.searchParams.get("perPage") ?? 30)), hasMore: false, nextCursor: null });
+      const inicio = Number(url.searchParams.get("cursor") ?? 0);
+      const fim = inicio + Math.min(200, Number(url.searchParams.get("perPage") ?? 30));
+      return json(200, { items: itens.slice(inicio, fim), hasMore: fim < itens.length, nextCursor: fim < itens.length ? String(fim) : null });
     }
     return json(404, { message: "não encontrado" });
   });
@@ -122,10 +146,10 @@ test("vínculo automático pelo nome e recorte: cada atendente só vê as própr
   const todas = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
   assert.deepEqual(todas.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza"]);
 
-  // Mesmo se o CRM ignorar o filtro, o monólito recorta.
-  ignorarFiltro = true;
+  // Mesmo se um dia o CRM passar a respeitar o filtro, o resultado é o mesmo.
+  filtroFunciona = true;
   const defesa = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
-  ignorarFiltro = false;
+  filtroFunciona = false;
   assert.deepEqual(defesa.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza"]);
 });
 
@@ -212,4 +236,63 @@ test("pelo link do Bwipo (deal=NÚMERO): acha o negócio exato e lê a conversa 
   assert.match((await chamar(tEdu, "crm_conversa_candidato", { negocio: "link sem número" })).dados.aviso, /Não reconheci o número/);
   // Sem busca nem negócio: argumentos inválidos.
   assert.equal((await chamar(tEdu, "crm_conversa_candidato", {})).falhou, true);
+});
+
+test("funil: volume por etapa e quem espera resposta há mais tempo, com link do Bwipo, recortado (próprios + fila) e completo para o admin", async () => {
+  const funil = await chamar(tEdu, "crm_funil", { funil: "candidaturas" });
+  assert.equal(funil.status, 200, funil.corpo);
+  assert.deepEqual(funil.dados.funis[0].etapas.map((e: any) => [e.nome, e.abertos]), [["Atendimento Candidatura", 1], ["Candidatura aguardando resposta", 2], ["Entrevista agendada", 2]]);
+  assert.equal(funil.dados.funis[0].total_abertos, 5);
+
+  const edu = await chamar(tEdu, "crm_sem_resposta", { funil: "Candidaturas", depois_da_etapa: "Atendimento Candidatura" });
+  assert.equal(edu.status, 200, edu.corpo);
+  assert.deepEqual(edu.dados.etapas_consideradas, ["Candidatura aguardando resposta", "Entrevista agendada"]);
+  // Fila da IA (mais antiga) e a própria Maria; Paula (do Diogo) fica de fora; João não está esperando (última mensagem foi da equipe).
+  assert.deepEqual(edu.dados.itens.map((i: any) => i.contato), ["Robô Teste", "Maria Souza"]);
+  assert.equal(edu.dados.itens[0].link_bwipo, "https://dnawork.bwipo.com/pipeline?pipeline=2&deal=90001");
+  assert.equal(edu.dados.itens[1].negocio, 86915);
+  assert.ok(edu.dados.itens[0].horas_esperando > 0);
+
+  // Administrador vê todos, inclusive a Paula (a mais antiga).
+  await amb.db.query("UPDATE dna_work.app_usuario SET admin = true WHERE id = $1", [ze.id]);
+  const adm = await chamar(tZe, "crm_sem_resposta", { depois_da_etapa: "atendimento candidatura" });
+  assert.deepEqual(adm.dados.itens.map((i: any) => i.contato), ["Paula Rocha", "Robô Teste", "Maria Souza"]);
+  await amb.db.query("UPDATE dna_work.app_usuario SET admin = false WHERE id = $1", [ze.id]);
+
+  // Etapa ou funil inexistente: erro claro com os nomes válidos.
+  const ruim = await chamar(tEdu, "crm_sem_resposta", { depois_da_etapa: "nao existe" });
+  assert.equal(ruim.falhou, true);
+  assert.match(String(ruim.texto), /Etapas: Atendimento Candidatura > /);
+  // Conversa da fila (IA) pode ser lida pelo colaborador; a do Diogo não.
+  assert.equal((await chamar(tEdu, "crm_conversa_candidato", { negocio: "90001" })).dados.encontrada, false, "90001 não está no fake de busca por número");
+  assert.equal((await chamar(tEdu, "crm_conversa_candidato", { busca: "robô" })).dados.encontrada, true);
+});
+
+test("quem tem POUCAS conversas entre milhares também vê as suas (o CRM ignora assignedToId) e o desempenho do período", async () => {
+  // Ketly: 1 conversa, depois de 300 da IA. Antes vinha vazio.
+  const minhas = await chamar(tKetly, "crm_meus_atendimentos", {});
+  assert.equal(minhas.status, 200, minhas.corpo);
+  assert.deepEqual(minhas.dados.conversas.map((c: any) => c.contato), ["Carlos Dias"]);
+
+  const d = await chamar(tKetly, "crm_desempenho", {});
+  assert.equal(d.status, 200, d.corpo);
+  assert.equal(d.dados.atendentes.length, 1, "colaborador vê só os próprios números");
+  const k = d.dados.atendentes[0];
+  assert.deepEqual([k.atendente, k.abertas_agora, k.aguardando_resposta, k.nao_lidas], ["Ketly Carvalho", 1, 1, 2]);
+  assert.deepEqual(d.dados.maiores_esperas.map((e: any) => e.contato), ["Carlos Dias"]);
+  assert.ok(!d.corpo.includes("Paula"), "nada de outro atendente");
+
+  // Lê a conversa só pelo id que veio do desempenho; a de outro atendente, não.
+  const pelaId = await chamar(tKetly, "crm_conversa_candidato", { id_conversa: d.dados.maiores_esperas[0].id_conversa });
+  assert.equal(pelaId.dados.encontrada, true);
+  assert.equal((await chamar(tKetly, "crm_conversa_candidato", { id_conversa: "conv-paula" })).dados.encontrada, false);
+
+  // Administrador: a equipe toda (só humanos), ou um atendente pelo nome; a conversa resolvida conta no período.
+  await amb.db.query("UPDATE dna_work.app_usuario SET admin = true WHERE id = $1", [ze.id]);
+  const equipe = await chamar(tZe, "crm_desempenho", { dias: 7 });
+  assert.deepEqual(equipe.dados.atendentes.map((a: any) => a.atendente).sort(), ["Diogo Alves", "Eduardo Maia", "Ketly Carvalho"]);
+  const eduardo = await chamar(tZe, "crm_desempenho", { atendente: "eduardo" });
+  assert.deepEqual([eduardo.dados.atendentes[0].abertas_agora, eduardo.dados.atendentes[0].resolvidas_no_periodo], [1, 1]);
+  assert.match(String((await chamar(tZe, "crm_desempenho", { atendente: "fulano" })).texto), /Atendentes: Diogo Alves, Eduardo Maia, Ketly Carvalho/);
+  await amb.db.query("UPDATE dna_work.app_usuario SET admin = false WHERE id = $1", [ze.id]);
 });

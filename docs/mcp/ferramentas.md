@@ -1,6 +1,6 @@
 # Ferramentas MCP (Fase 3)
 
-> Última revisão: 2026-11-30 (ferramentas de atendimento no CRM). 35 ferramentas, **todas somente leitura**. O módulo financeiro continua desativado e não tem ferramentas. Nenhuma ferramenta executa SQL livre nem devolve objeto de repository: cada resposta é uma projeção explícita e é **validada de forma estrita** contra o schema de saída (campo fora do contrato derruba a resposta).
+> Última revisão: 2026-11-30 (ferramentas de atendimento no CRM; funil, sem resposta e desempenho). 38 ferramentas, **todas somente leitura**. O módulo financeiro continua desativado e não tem ferramentas. Nenhuma ferramenta executa SQL livre nem devolve objeto de repository: cada resposta é uma projeção explícita e é **validada de forma estrita** contra o schema de saída (campo fora do contrato derruba a resposta).
 
 ## Como uma ferramenta chega a um usuário (todas as condições, a cada chamada)
 
@@ -48,6 +48,9 @@ Nome estável (nunca renomeado) · descrição em português dizendo quando e co
 | `listar_categorias_conhecimento` | conhecimento | (nenhuma; permissões por artigo) | puro | (sem parâmetros) |
 | `crm_meu_usuario` | crm | (nenhuma; vínculo com o atendente do CRM) | serviço externo, 120/h | (sem parâmetros) |
 | `crm_meus_atendimentos` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | status, busca, limite |
+| `crm_funil` | crm | (nenhuma; exige vínculo ou admin) | serviço externo, 60/h | funil |
+| `crm_sem_resposta` | crm | (nenhuma; próprios + fila IA/sem atendente; admin vê todos) | serviço externo, 30/h | funil, depois_da_etapa, etapas, limite |
+| `crm_desempenho` | crm | (nenhuma; próprios números; admin vê a equipe) | serviço externo, 30/h | dias, atendente |
 | `crm_conversa_candidato` | crm | (nenhuma; só as conversas do atendente vinculado; admin vê todas) | serviço externo, 120/h | busca, negocio (link do Bwipo ou número), id_conversa, limite_mensagens |
 
 "Serviço externo" = Google/CEP, JEV, OpenAI ou CRM: `openWorldHint: true`, teto por usuário por hora (além do limite geral por minuto) e auditoria própria.
@@ -55,6 +58,10 @@ Nome estável (nunca renomeado) · descrição em português dizendo quando e co
 ## Atendimento no CRM Bwipo (módulo `crm`)
 
 - Usa a chave de integração do servidor (`CRM_DNA_API_TOKEN`), que nunca sai do monólito. Endpoints reais, só leitura: `GET /api/conversations` (com `assignedToId`, `status`, `search`) e `GET /api/conversations/:id/messages`.
+- **Funil**: `crm_funil` (etapas e negócios abertos por etapa, via `GET /api/pipelines` e `GET /api/deals?stageId=&status=OPEN`) e `crm_sem_resposta` (negócios abertos nas etapas pedidas cuja conversa mais recente terminou com mensagem do candidato, do mais antigo ao mais novo, com o link do negócio no Bwipo, `CRM_DNA_APP_URL`, padrão https://dnawork.bwipo.com). A ordenação é feita aqui (o CRM ignora `sort`).
+- **Recorte feito aqui**: a API do CRM ignora o filtro `assignedToId`; o monólito lê as conversas abertas (e as resolvidas dos últimos 14 dias) em páginas de 200, guarda a leitura por até 1 h e a refaz em segundo plano quando tem mais de 5 min e alguém consulta (a primeira leitura é feita ao subir o servidor; no CRM real, 10.000+ conversas abertas levam ~1 min). A primeira consulta depois de um tempo pode responder `CRM_PREPARANDO` (tente de novo em instantes).
+- **Desempenho**: `crm_desempenho` conta, por atendente, abertas agora, aguardando resposta (e há mais de 24 h), não lidas, sem resposta humana, ativas, novas e resolvidas no período. Não há tempo médio de resposta (a API não fornece).
+- **Fila**: conversas atribuídas ao agente de IA ou sem atendente são visíveis a todos com as ferramentas de CRM; as de outro atendente humano, só ao administrador.
 - **Recorte por atendente**: a chave da integração enxerga todas as conversas, então o monólito filtra SEMPRE pelo atendente vinculado ao colaborador (`dna_work.crm_usuario_vinculo`). Sem vínculo, o colaborador é bloqueado; o administrador sem vínculo vê todas. `crm_conversa_candidato` só procura dentro das conversas do próprio atendente, então não lê conversa de outro colaborador nem informando o id.
 - **Vínculo**: o CRM não libera `/api/users` para a chave de integração; o vínculo é automático pelo nome (o nome do atendente no CRM contido no nome do painel, sem acento/maiúsculas, e só se for único) ou manual pelo administrador em Configurações › Assistente IA › Vínculo com o CRM.
 - Telefone, e-mail e documentos nas mensagens saem mascarados; o conteúdo é dado não confiável. Só leitura: o assistente sugere a resposta, quem envia é o atendente no CRM (com o aviso da janela de 24 h do WhatsApp).

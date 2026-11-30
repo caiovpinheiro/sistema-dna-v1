@@ -213,6 +213,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   registrarAdminConhecimento(app, conhecimento);
   // Atendimento no CRM (ferramentas MCP e vínculo colaborador ↔ atendente na aba Assistente IA).
   const crmAtendimento = new CrmAtendimentoService(context.db);
+  if (process.env.NODE_ENV !== "test" && (process.env.CRM_DNA_API_TOKEN || process.env.CRM_API_KEY)) setTimeout(() => crmAtendimento.aquecer(), 10_000).unref();
   const mcpRuntime = await iniciarMcp(app, {
     db: context.db, config: context.config, acesso: services.acesso,
     servicos: {

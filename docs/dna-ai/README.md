@@ -58,9 +58,12 @@ Atenção: compartilhar expõe tudo o que está na conversa, inclusive dados que
 
 ## Atendimento no CRM Bwipo (responder candidatos)
 
-O assistente lê os atendimentos de WhatsApp do CRM pelas ferramentas MCP `crm_meu_usuario`, `crm_meus_atendimentos` e `crm_conversa_candidato`.
+O assistente lê os atendimentos de WhatsApp do CRM pelas ferramentas MCP `crm_meu_usuario`, `crm_meus_atendimentos`, `crm_conversa_candidato`, `crm_funil` e `crm_sem_resposta`.
 - Usa a chave de integração que já existe no `sistema-dna` (`CRM_DNA_API_TOKEN`). Ela nunca sai do monólito.
 - **Recorte por colaborador:** cada um só vê as conversas atribuídas a ele no CRM. O vínculo colaborador ↔ atendente é automático pelo nome, e o administrador corrige em *Assistente IA › Vínculo com o CRM*. Sem vínculo, o colaborador não vê conversas; o administrador vê todas.
+- **Funil e "quem está sem resposta":** `crm_funil` mostra as etapas de um funil com o volume de negócios abertos. `crm_sem_resposta` lista quem mandou a última mensagem e ainda não teve retorno, nas etapas pedidas (ex.: "depois de Atendimento Candidatura"), do mais antigo ao mais novo, com o **link do negócio no Bwipo** (`CRM_DNA_APP_URL`, padrão https://dnawork.bwipo.com). Para isso o monólito lê todas as conversas abertas do CRM (a API não filtra "aguardando resposta"); essa leitura leva cerca de 1 minuto (10.000+ conversas), por isso é feita ao subir o servidor, fica guardada e é atualizada em segundo plano quando tem mais de 5 minutos e alguém consulta. Logo depois de um deploy, a resposta pode ser "tente de novo em instantes".
+- **Desempenho:** `crm_desempenho` responde "analise meu desempenho": abertas agora, aguardando resposta (e há mais de 24 h), não lidas, sem resposta humana, ativas, novas e resolvidas no período (até 14 dias), e quem espera há mais tempo. O colaborador vê os próprios números; o administrador, a equipe. A API do CRM ignora o filtro por atendente, por isso o recorte é feito no monólito sobre essas leituras.
+- **Fila:** conversas atribuídas ao agente de IA ou sem atendente aparecem para todos; as de outro atendente humano, só para o administrador.
 - **"Ajude-me a responder um candidato":** o assistente lê a conversa, consulta a base de conhecimento e **sugere** a resposta. Quem envia é o atendente, no CRM. O assistente também avisa quando a janela de 24 h do WhatsApp fechou.
 - **Ativar:** ligue as três ferramentas na integração MCP interna (*Integrações MCP*).
 
