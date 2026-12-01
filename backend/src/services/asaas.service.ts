@@ -4,8 +4,8 @@ import type { AppConfig } from "../config.js";
 import { AsaasClient } from "../lib/asaas.js";
 import { enviarModelo, textoHtml } from "../lib/email-modelo.js";
 import { AppError } from "../lib/errors.js";
-import { idServicoMunicipal } from "../lib/nota-fiscal.js";
-import { onlyDigits, primeiroEmail } from "../lib/normalize.js";
+import { idServicoMunicipal, notasSugeridas, type NotaSugerida } from "../lib/nota-fiscal.js";
+import { classifyRegime, onlyDigits, primeiroEmail } from "../lib/normalize.js";
 
 type EmpresaAsaas = {
   id_empresa: string;
@@ -52,6 +52,8 @@ export type ItemCobranca = {
   situacao: string;
   valor: number;
   unidade?: string | null;
+  /** Valor antes de um ajuste (contestação aceita). */
+  valor_original?: number | null;
 };
 
 function situacaoDe(status: string) {
@@ -61,8 +63,53 @@ function situacaoDe(status: string) {
   return "aberta";
 }
 
+/** Notas que a cobrança deve ter (o relatório do mês divide estágio e CLT). "padrao" = sem relatório para dividir. */
+type SugestaoDeNotas = (idEmpresa: string, descricao: string, valor: number) => Promise<{ notas: NotaSugerida[]; origem: string }>;
+
 export class AsaasService {
   constructor(private readonly db: Pool, private readonly config: AppConfig) {}
+
+  private sugestaoDeNotas: SugestaoDeNotas | null = null;
+
+  /** Ligado pelas rotas (a sugestão usa o relatório do faturamento, que fica no LegadoService). */
+  usarSugestaoDeNotas(sugerir: SugestaoDeNotas) {
+    this.sugestaoDeNotas = sugerir;
+  }
+
+  /**
+   * Nota fiscal automática: toda cobrança nova emite as notas sugeridas (estágio = administração de estagiários, CLT =
+   * recrutamento e seleção). Sem relatório para dividir ("padrao"), fica sem nota e a tela mostra para emitir à mão.
+   * Falha aqui não desfaz a cobrança: a cobrança aparece como "sem nota" e dá para tentar de novo.
+   */
+  async notaAutomatica(id: string) {
+    if (!this.sugestaoDeNotas) return { emitidas: 0, motivo: "Sugestão de notas indisponível." };
+    const cobranca = (await this.db.query<{ id_empresa: string; descricao: string; valor: string; situacao: string; itens: ItemCobranca[] | null }>(
+      "SELECT id_empresa::text AS id_empresa, descricao, valor::text AS valor, situacao, itens FROM dna_work.cobranca_asaas WHERE id = $1",
+      [id],
+    )).rows[0];
+    if (!cobranca) throw new AppError(404, "NAO_ENCONTRADO", "Cobrança não encontrada.");
+    if (cobranca.situacao === "cancelada") return { emitidas: 0, motivo: "Cobrança cancelada." };
+    if ((this.config.NOTA_AUTOMATICA_IGNORAR ?? []).includes(cobranca.id_empresa)) return { emitidas: 0, motivo: "Empresa de teste: sem nota automática." };
+    const validas = await this.db.query("SELECT 1 FROM dna_work.nota_asaas WHERE id_cobranca = $1 AND status NOT IN ('ERROR', 'CANCELED', 'CANCELLED')", [id]);
+    if (validas.rowCount) return { emitidas: 0, motivo: "A cobrança já tem nota." };
+    // Com o relatório guardado na cobrança (que soma o valor do boleto, inclusive depois de um ajuste), a divisão
+    // estágio/CLT sai dele; sem relatório guardado, do relatório do faturamento do mês.
+    const sugestao = cobranca.itens?.length
+      ? notasSugeridas(Number(cobranca.valor), cobranca.itens.reduce((partes, item) => {
+        const regime = classifyRegime(item.modalidade);
+        if (regime === "clt") partes.clt += Number(item.valor);
+        else if (regime === "estagio") partes.estagio += Number(item.valor);
+        return partes;
+      }, { estagio: 0, clt: 0 }))
+      : await this.sugestaoDeNotas(cobranca.id_empresa, cobranca.descricao, Number(cobranca.valor));
+    if (sugestao.origem === "padrao" || !sugestao.notas.length) return { emitidas: 0, motivo: "Sem relatório para dividir estágio e CLT: emita a nota à mão." };
+    let emitidas = 0;
+    for (const nota of sugestao.notas) {
+      await this.emitirNota(id, { tipo: nota.tipo, valor: nota.valor, codigoServico: nota.codigo, iss: nota.iss, descricao: nota.descricao }, { esperarPdf: false });
+      emitidas += 1;
+    }
+    return { emitidas, motivo: null };
+  }
 
   private client() {
     return new AsaasClient(this.config.ASAAS_API_URL, this.config.ASAAS_API_KEY);
@@ -80,6 +127,7 @@ export class AsaasService {
       SELECT c.id, c.id_empresa, e.razao_social AS empresa_razao, e.nome_fantasia AS empresa_fantasia, e.cnpj AS empresa_cnpj,
              c.descricao, c.valor::float8 AS valor, c.valor_liquido::float8 AS valor_liquido, c.vencimento::text AS vencimento,
              c.forma, c.status, c.situacao, c.url_pagamento, c.data_pagamento::text AS data_pagamento,
+             (SELECT fc.situacao FROM dna_work.fatura_contestacao fc WHERE fc.id_cobranca = c.id ORDER BY fc.criado_em DESC LIMIT 1) AS contestacao,
              (
                SELECT ce.data::text
                FROM dna_work.cobranca_email ce
@@ -123,9 +171,9 @@ export class AsaasService {
     };
   }
 
-  /** `relatorioDe` devolve o relatório da empresa no mês (com as edições salvas); vira a foto da cobrança quando o total fecha com o boleto. */
-  async boletosDoMes(mes: string, ano: string, relatorioDe?: (idEmpresa: string) => Promise<{ itens: ItemCobranca[]; total: number } | null>) {
-    const linhas = await this.db.query<{
+  /** Faturas do mês em aberto, de empresa ativa, que ainda não têm boleto no Asaas (a mesma lista da prévia e da geração). */
+  private async faturasSemBoleto(mes: string, ano: string) {
+    return (await this.db.query<{
       id_fatura: number; id_empresa: string; valor: string; vencimento: string | null; nome: string | null;
     }>(`
       SELECT f.id_fatura, f.id_empresa::text AS id_empresa, f.valor_final AS valor,
@@ -141,7 +189,42 @@ export class AsaasService {
         AND replace(coalesce(f.valor_final, ''), ',', '.') ~ '^[0-9]+(\\.[0-9]+)?$'
         AND replace(f.valor_final, ',', '.')::numeric > 0
       ORDER BY e.razao_social
-    `, [mes, ano]);
+    `, [mes, ano])).rows;
+  }
+
+  /**
+   * Prévia do "Gerar boletos do mês": para cada fatura que viraria boleto, o valor, o vencimento e o relatório por
+   * candidato (com as edições salvas). Só gera o boleto de quem foi conferido e cujo relatório fecha com o valor.
+   */
+  async previaBoletos(mes: string, ano: string, relatorioDe: (idEmpresa: string) => Promise<{ itens: ItemCobranca[]; total: number } | null>) {
+    const linhas = await this.faturasSemBoleto(mes, ano);
+    const previa = [];
+    for (const linha of linhas) {
+      const vencimento = (linha.vencimento ?? "").slice(0, 10).replaceAll("/", "-");
+      const valor = Number(String(linha.valor).replace(",", "."));
+      const relatorio = await relatorioDe(linha.id_empresa).catch(() => null);
+      const totalRelatorio = relatorio ? Math.round(relatorio.total * 100) / 100 : null;
+      const fecha = totalRelatorio !== null && Math.abs(totalRelatorio - valor) <= 0.01;
+      previa.push({
+        idEmpresa: linha.id_empresa,
+        empresa: linha.nome,
+        valor,
+        vencimento: /^\d{4}-\d{2}-\d{2}$/.test(vencimento) ? vencimento : null,
+        totalRelatorio,
+        fecha,
+        itens: relatorio?.itens ?? [],
+      });
+    }
+    return previa;
+  }
+
+  /**
+   * `relatorioDe` devolve o relatório da empresa no mês (com as edições salvas); vira a foto da cobrança quando o total
+   * fecha com o boleto. Com `empresas`, só gera o boleto delas (as conferidas na prévia).
+   */
+  async boletosDoMes(mes: string, ano: string, relatorioDe?: (idEmpresa: string) => Promise<{ itens: ItemCobranca[]; total: number } | null>, empresas?: string[], avisar?: boolean) {
+    const escolhidas = empresas ? new Set(empresas) : null;
+    const linhas = { rows: (await this.faturasSemBoleto(mes, ano)).filter((linha) => !escolhidas || escolhidas.has(linha.id_empresa)) };
     const gerados: Array<{ empresa: string | null; valor: number; vencimento: string }> = [];
     const falhas: Array<{ empresa: string | null; motivo: string }> = [];
     for (const linha of linhas.rows) {
@@ -160,6 +243,7 @@ export class AsaasService {
           vencimento,
           descricao: `Faturamento ${mes}/${ano}`,
           forma: "BOLETO",
+          ...(avisar === false ? { avisar: false } : {}),
           ...(relatorio && fecha ? { itens: relatorio.itens } : {}),
         });
         const pagamento = await this.db.query<{ asaas_payment_id: string }>(
@@ -207,6 +291,9 @@ export class AsaasService {
       input.vencimento, input.forma, payment.status ?? "PENDING", situacaoDe(payment.status ?? "PENDING"),
       payment.invoiceUrl ?? null, payment.invoiceNumber ?? null, itens ? JSON.stringify(itens) : null,
     ]);
+    await this.notaAutomatica(id).catch((erro: unknown) => {
+      console.warn(`Nota automática da cobrança ${id} não saiu: ${erro instanceof Error ? erro.message : String(erro)}`);
+    });
     const cobranca = (await this.listar({ idEmpresa: input.idEmpresa })).find((item) => item.id === id);
     if (!cobranca) throw new AppError(404, "NAO_ENCONTRADO", "Cobrança não encontrada.");
     if (input.avisar === false) return { ...cobranca, emailEnviado: false };
@@ -278,6 +365,17 @@ export class AsaasService {
     const cobranca = await this.cobranca(id);
     const payment = await this.client().consultarCobranca(cobranca.asaas_payment_id);
     await this.aplicarStatus(cobranca.asaas_payment_id, payment.status ?? cobranca.status, payment.paymentDate ?? null, payment.netValue ?? null, payment.invoiceUrl ?? null);
+    // A situação da nota muda no Asaas depois da emissão (agendada → enviada à prefeitura → emitida ou com erro).
+    const notas = await this.db.query<{ id: string; asaas_invoice_id: string }>(
+      "SELECT id, asaas_invoice_id FROM dna_work.nota_asaas WHERE id_cobranca = $1 AND asaas_invoice_id IS NOT NULL",
+      [id],
+    );
+    for (const nota of notas.rows) {
+      const atual = await this.client().consultarNota(nota.asaas_invoice_id).catch(() => null);
+      if (atual?.status) {
+        await this.db.query("UPDATE dna_work.nota_asaas SET status = $2, pdf_url = COALESCE($3, pdf_url) WHERE id = $1", [nota.id, atual.status, atual.pdfUrl || null]);
+      }
+    }
     return (await this.listar({})).find((item) => item.id === id);
   }
 
@@ -288,6 +386,55 @@ export class AsaasService {
     return (await this.listar({})).find((item) => item.id === id);
   }
 
+  /**
+   * Muda o valor de uma cobrança em aberto (contestação aceita): atualiza o boleto no Asaas (o link continua o mesmo),
+   * grava o relatório novo e refaz a nota fiscal (cancela as válidas e emite de novo com o valor novo).
+   * Cobrança vencida ganha vencimento novo (hoje + 3 dias), porque o Asaas não aceita vencimento no passado.
+   */
+  async ajustarValor(id: string, itens: ItemCobranca[]) {
+    const atual = (await this.db.query<{ asaas_payment_id: string; situacao: string; forma: string; vencimento: string; descricao: string; valor: number }>(`
+      SELECT asaas_payment_id, situacao, forma, vencimento::text AS vencimento, descricao, valor::float8 AS valor
+      FROM dna_work.cobranca_asaas WHERE id = $1
+    `, [id])).rows[0];
+    if (!atual?.asaas_payment_id) throw new AppError(404, "NAO_ENCONTRADO", "Cobrança não encontrada.");
+    if (atual.situacao !== "aberta") throw new AppError(409, "COBRANCA_NAO_ABERTA", "Esta cobrança já foi paga ou cancelada: o boleto não pode mais mudar de valor.");
+    const valor = Math.round(itens.reduce((soma, item) => soma + Number(item.valor), 0) * 100) / 100;
+    if (valor < 5) throw new AppError(422, "VALOR_MINIMO", "O Asaas não aceita boleto abaixo de R$ 5,00. Se nada deve ser cobrado, cancele a cobrança em Contas a receber.");
+    const hoje = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    let vencimento = atual.vencimento.slice(0, 10);
+    if (vencimento < hoje) {
+      const novo = new Date(`${hoje}T12:00:00Z`);
+      novo.setUTCDate(novo.getUTCDate() + 3);
+      vencimento = novo.toISOString().slice(0, 10);
+    }
+    const payment = await this.client().atualizarCobranca(atual.asaas_payment_id, {
+      billingType: atual.forma, value: valor, dueDate: vencimento, description: atual.descricao,
+    });
+    await this.db.query(`
+      UPDATE dna_work.cobranca_asaas
+      SET valor = $2, itens = $3::jsonb, vencimento = $4, valor_liquido = COALESCE($5, valor_liquido),
+          url_pagamento = COALESCE($6, url_pagamento), atualizado_em = now()
+      WHERE id = $1
+    `, [id, valor, JSON.stringify(itens), vencimento, payment.netValue ?? null, payment.invoiceUrl ?? null]);
+    const avisos: string[] = [];
+    if (vencimento !== atual.vencimento.slice(0, 10)) avisos.push(`A cobrança estava vencida: o novo vencimento é ${vencimento.split("-").reverse().join("/")}.`);
+    // Nota fiscal: a antiga tinha o valor errado. Cancela as válidas e emite de novo com o relatório ajustado.
+    const notas = await this.db.query<{ id: string }>("SELECT id FROM dna_work.nota_asaas WHERE id_cobranca = $1 AND status NOT IN ('ERROR', 'CANCELED', 'CANCELLED')", [id]);
+    let canceladas = true;
+    for (const nota of notas.rows) {
+      await this.cancelarNota(nota.id).catch((erro: unknown) => {
+        canceladas = false;
+        avisos.push(`A nota fiscal antiga não pôde ser cancelada (${erro instanceof Error ? erro.message : "erro no Asaas"}). Cancele e emita a nova em Contas a receber.`);
+      });
+    }
+    // Só refaz a nota se a cobrança tinha nota (ajuste não emite nota onde não havia).
+    if (canceladas && notas.rowCount) {
+      const nota = await this.notaAutomatica(id).catch((erro: unknown) => ({ emitidas: 0, motivo: erro instanceof Error ? erro.message : "erro no Asaas" }));
+      if (!nota.emitidas && notas.rowCount) avisos.push(`A nota fiscal nova não saiu: ${nota.motivo}`);
+    }
+    return { valor, valorAnterior: Number(atual.valor), vencimento, avisos };
+  }
+
   async excluir(id: string) {
     const cobranca = await this.cobranca(id);
     await this.client().excluirCobranca(cobranca.asaas_payment_id);
@@ -295,7 +442,7 @@ export class AsaasService {
     return { id, situacao: "cancelada" };
   }
 
-  async emitirNota(id: string, input: { tipo: string; valor: number; codigoServico: string; iss: number; descricao: string }) {
+  async emitirNota(id: string, input: { tipo: string; valor: number; codigoServico: string; iss: number; descricao: string }, opcoes: { esperarPdf?: boolean } = {}) {
     const cobranca = await this.cobranca(id);
     const asaas = this.client();
     const idServico = idServicoMunicipal(input.codigoServico);
@@ -313,7 +460,7 @@ export class AsaasService {
       taxes: { retainIss: false, cofins: 0, inss: 0, ir: 0, pis: 0, iss: input.iss },
     });
     const emitida = await asaas.emitirNota(agendada.id);
-    const consultada = emitida.pdfUrl ? emitida : await this.aguardarPdf(agendada.id);
+    const consultada = emitida.pdfUrl || opcoes.esperarPdf === false ? emitida : await this.aguardarPdf(agendada.id);
     const notaId = randomUUID();
     await this.db.query(`
       INSERT INTO dna_work.nota_asaas (id, id_cobranca, asaas_invoice_id, tipo, valor, status, pdf_url)

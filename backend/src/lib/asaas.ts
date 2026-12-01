@@ -54,6 +54,11 @@ export class AsaasClient {
     });
   }
 
+  /** Muda valor/vencimento de uma cobrança ainda não paga; o link do boleto continua o mesmo. */
+  atualizarCobranca(id: string, body: Record<string, unknown>) {
+    return this.request<{ id: string; status?: string; value?: number; dueDate?: string; invoiceUrl?: string; netValue?: number }>("PUT", `/v3/payments/${id}`, body);
+  }
+
   excluirCobranca(id: string) {
     return this.request<{ deleted?: boolean }>("DELETE", `/v3/payments/${id}`);
   }

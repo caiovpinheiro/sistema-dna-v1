@@ -39,6 +39,11 @@ const envSchema = z.object({
   ASAAS_API_KEY: z.string().optional().default(""),
   ASAAS_API_URL: z.string().optional().default("https://api.asaas.com"),
   ASAAS_WEBHOOK_TOKEN: z.string().optional().default(""),
+  /**
+   * Nota fiscal sai sozinha quando a cobrança é criada. Empresas de teste (CNPJ inventado, ex.: a Seedorf) ficam de fora
+   * para não emitir documento fiscal de verdade: ids separados por vírgula.
+   */
+  NOTA_AUTOMATICA_IGNORAR: z.string().optional().default("").transform((valor) => valor.split(",").map((id) => id.trim()).filter(Boolean)),
   EMPRESAS_API_URL: z.string().optional().default(""),
   SERVICE_TOKEN: z.string().optional().default(""),
   MAILJET_API_KEY: z.string().optional().default(""),

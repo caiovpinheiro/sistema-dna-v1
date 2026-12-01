@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, FileText, ListChecks, Plus, RefreshCw, Search, Send, X } from "lucide-react";
+import { Check, Download, ExternalLink, FileText, ListChecks, Plus, RefreshCw, Search, Send, X } from "lucide-react";
 import { useState } from "react";
 import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CabecalhoPagina, CampoFiltro, ResumoResultados } from "@/components/pagina";
@@ -27,6 +27,7 @@ type Cobranca = {
   data_pagamento: string | null;
   envio: string | null;
   notas: Nota[];
+  contestacao?: string | null;
 };
 type Empresa = { id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null };
 
@@ -42,6 +43,20 @@ function valorEmNumero(texto: string) {
 }
 
 const situacaoLabel: Record<string, string> = { aberta: "A pagar", paga: "Paga", cancelada: "Cancelada" };
+
+/** Situação da nota no Asaas, em português (agendada → enviada à prefeitura → emitida; ou erro/cancelada). */
+const situacaoNota: Record<string, { texto: string; tom: string }> = {
+  AUTHORIZED: { texto: "Nota emitida", tom: "ativa" },
+  SYNCHRONIZED: { texto: "Nota na prefeitura", tom: "pausada" },
+  SCHEDULED: { texto: "Nota agendada", tom: "pausada" },
+  PROCESSING_CANCELLATION: { texto: "Nota cancelando", tom: "pausada" },
+  CANCELED: { texto: "Nota cancelada", tom: "encerrada" },
+  CANCELLED: { texto: "Nota cancelada", tom: "encerrada" },
+  CANCELLATION_DENIED: { texto: "Cancelamento negado", tom: "recusado" },
+  ERROR: { texto: "Nota com erro", tom: "recusado" },
+};
+/** Nota que vale: não deu erro nem foi cancelada. Cobrança paga sem nenhuma assim está sem nota fiscal. */
+const notaValida = (nota: { status: string }) => !["ERROR", "CANCELED", "CANCELLED"].includes(nota.status);
 
 function dataEnvio(valor: string) {
   const partes = valor.slice(0, 10).split(/[-/]/);
@@ -89,10 +104,11 @@ export function ContasReceberPage() {
   const [pagamento, setPagamento] = useState<{ id: string; data: string } | null>(null);
   const [nota, setNota] = useState<{ id: string; origem: SugestaoNota["origem"] | "carregando"; itens: ItemNota[] } | null>(null);
   const [relatorio, setRelatorio] = useState<{ empresaId: string; mes: string; ano: string; consolidado: boolean } | null>(null);
+  const [exibir, setExibir] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ["cobrancas", de, ate, situacao],
-    queryFn: () => api<Cobranca[]>(`/api/v1/asaas/cobrancas?de=${de}&ate=${ate}${situacao ? `&situacao=${situacao}` : ""}`),
+    queryFn: () => api<Cobranca[]>(`/api/v1/asaas/cobrancas?de=${de}&ate=${ate}${situacao ? `&situacao=${situacao === "paga-sem-nota" ? "paga" : situacao}` : ""}`),
   });
   const empresas = useQuery({
     queryKey: ["empresas-asaas", busca],
@@ -103,6 +119,7 @@ export function ContasReceberPage() {
   const termo = semEntidades(busca).trim().toLowerCase();
   const termoCnpj = busca.replace(/\D/g, "");
   const rows = (query.data?.data ?? []).filter((row) => {
+    if (situacao === "paga-sem-nota" && row.notas.some(notaValida)) return false;
     if (empresaId) return row.id_empresa === empresaId;
     if (termo.length < 2) return true;
     const nomes = semEntidades(`${row.empresa_fantasia ?? ""} ${row.empresa_razao ?? ""}`);
@@ -120,7 +137,10 @@ export function ContasReceberPage() {
   const todasMarcadas = rows.length > 0 && marcadasVisiveis.length === rows.length;
   // Quem cada ação em lote alcança entre as selecionadas.
   const paraRelatorio = selecionadas.filter((row) => row.situacao === "aberta" && !row.envio);
-  const paraNota = selecionadas.filter((row) => row.situacao !== "cancelada" && row.notas.length === 0);
+  const paraNota = selecionadas.filter((row) => row.situacao !== "cancelada" && !row.notas.some(notaValida));
+  // Pagas sem nota fiscal válida e notas com erro: a nota é manual, então a tela aponta o que falta emitir.
+  const pagasSemNota = pagas.filter((row) => !row.notas.some(notaValida));
+  const notasComErro = rows.filter((row) => row.situacao !== "cancelada" && row.notas.some((nota) => nota.status === "ERROR") && !row.notas.some(notaValida));
   const paraVerificar = selecionadas.filter((row) => row.situacao !== "cancelada");
 
   function falha(error: unknown) {
@@ -178,6 +198,14 @@ export function ContasReceberPage() {
       falha(error);
     }
   }
+  const emitirAgora = useMutation({
+    mutationFn: (id: string) => api<{ emitidas: number; motivo: string | null }>(`/api/v1/asaas/cobrancas/${id}/nota/automatica`, { method: "POST" }),
+    onSuccess: async (resposta) => {
+      setAviso(resposta.data.emitidas ? `${resposta.data.emitidas} nota(s) emitida(s).` : resposta.data.motivo ?? "Nenhuma nota emitida.");
+      await atualizar();
+    },
+    onError: falha,
+  });
   const baixarNota = useMutation({
     mutationFn: (id: string) => api<{ pdf_url: string }>(`/api/v1/asaas/notas/${id}/pdf`, { method: "POST" }),
     onSuccess: atualizar,
@@ -270,18 +298,10 @@ export function ContasReceberPage() {
     for (const row of lista) {
       const nome = textoPlano(row.empresa_fantasia) || textoPlano(row.empresa_razao) || "Empresa sem nome";
       try {
-        const sugestao = await api<SugestaoNota>(`/api/v1/asaas/cobrancas/${row.id}/nota`);
-        if (sugestao.data.origem === "padrao" || !sugestao.data.notas.length) {
-          conferir.push(nome);
-        } else {
-          for (const item of sugestao.data.notas) {
-            await api(`/api/v1/asaas/cobrancas/${row.id}/nota`, {
-              method: "POST",
-              body: JSON.stringify({ tipo: item.tipo, valor: Number(item.valor), codigo_servico: item.codigo, iss: Number(item.iss), descricao: item.descricao }),
-            });
-            emitidas += 1;
-          }
-        }
+        // A mesma emissão automática da criação da cobrança, para as que ficaram sem nota (erro ou cobrança antiga).
+        const resposta = await api<{ emitidas: number; motivo: string | null }>(`/api/v1/asaas/cobrancas/${row.id}/nota/automatica`, { method: "POST" });
+        emitidas += resposta.data.emitidas;
+        if (!resposta.data.emitidas && resposta.data.motivo) conferir.push(`${nome} (${resposta.data.motivo})`);
       } catch (error) {
         motivos.add(`${nome}: ${error instanceof Error ? error.message : "falha ao emitir."}`);
       }
@@ -291,7 +311,7 @@ export function ContasReceberPage() {
     setMarcadas([]);
     const partes = [
       emitidas ? `${emitidas} nota(s) emitida(s).` : "Nenhuma nota emitida.",
-      conferir.length ? `Sem contrato no mês, emita pelo botão "Nota" da linha para conferir o serviço: ${conferir.slice(0, 5).join(", ")}${conferir.length > 5 ? "…" : ""}.` : "",
+      conferir.length ? `Sem nota: ${conferir.slice(0, 5).join(", ")}${conferir.length > 5 ? "…" : ""}.` : "",
       motivos.size ? `Não saíram: ${[...motivos].slice(0, 3).join(" ")}` : "",
     ].filter(Boolean);
     setAviso(partes.join(" "));
@@ -403,6 +423,7 @@ export function ContasReceberPage() {
               <option value="aberta">A pagar</option>
               <option value="paga">Paga</option>
               <option value="cancelada">Cancelada</option>
+              <option value="paga-sem-nota">Paga sem nota fiscal</option>
             </Select>
           </CampoFiltro>
         </div>
@@ -413,6 +434,13 @@ export function ContasReceberPage() {
           <ResumoValor rotulo="A receber" valor={money(total)} detalhe={`${abertas.length} ${abertas.length === 1 ? "cobrança em aberto" : "cobranças em aberto"}`} />
           <ResumoValor rotulo="Total do período" valor={money(soma(naoCanceladas))} detalhe={naoCanceladas.length ? `${Math.round((recebido / Math.max(soma(naoCanceladas), 0.01)) * 100)}% já recebido` : "Sem cobranças"} />
         </dl>
+      ) : null}
+      {!query.isLoading && situacao !== "paga-sem-nota" && (pagasSemNota.length || notasComErro.length) ? (
+        <Alerta tom="aviso">
+          {pagasSemNota.length ? `${pagasSemNota.length} ${pagasSemNota.length === 1 ? "cobrança paga está" : "cobranças pagas estão"} sem nota fiscal emitida. ` : ""}
+          {notasComErro.length ? `${notasComErro.length} com nota que deu erro no Asaas (clique em Verificar para atualizar e emita de novo). ` : ""}
+          <button type="button" className="font-semibold underline" onClick={() => setSituacao("paga-sem-nota")}>Ver as pagas sem nota</button>
+        </Alerta>
       ) : null}
       <ResumoResultados total={query.isLoading ? null : rows.length} singular="cobrança" plural="cobranças" filtrando={filtrando} carregando={query.isLoading} onLimpar={limparFiltros} />
 
@@ -484,7 +512,10 @@ export function ContasReceberPage() {
                     <td className="min-w-40 text-slate-600">{row.descricao}</td>
                     <td className="whitespace-nowrap tabular-nums text-slate-600">{dateBr(row.vencimento)}</td>
                     <td className="whitespace-nowrap text-right font-semibold tabular-nums text-navy-900">{money(row.valor)}</td>
-                    <td className="whitespace-nowrap"><Badge value={row.situacao === "paga" ? "ativa" : row.situacao === "aberta" ? "aberta" : "encerrada"}>{situacaoLabel[row.situacao] ?? row.situacao}</Badge></td>
+                    <td className="whitespace-nowrap">
+                      <Badge value={row.situacao === "paga" ? "ativa" : row.situacao === "aberta" ? "aberta" : "encerrada"}>{situacaoLabel[row.situacao] ?? row.situacao}</Badge>
+                      {row.contestacao === "aberta" || row.contestacao === "em_analise" ? <a href="/financeiro/contestacoes" className="ml-1 inline-flex rounded-md bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 hover:underline">Contestada</a> : null}
+                    </td>
                     <td className="whitespace-nowrap text-slate-600">{row.envio ? <span className="tabular-nums">Enviado em {dataEnvio(row.envio)}</span> : <span className="text-slate-400">Não enviado</span>}</td>
                     <td>
                       <div className="flex min-w-56 flex-wrap justify-end gap-1.5">
@@ -493,20 +524,11 @@ export function ContasReceberPage() {
                         {podeEnviar ? <button type="button" className="acao acao-cyan" disabled={Boolean(progresso)} onClick={() => enviarPendentes([row.id])}>Enviar relatório</button> : null}
                         <button type="button" className="acao acao-cyan" onClick={() => sincronizar.mutate(row.id)}>Verificar</button>
                         {row.situacao === "aberta" ? <button type="button" className="acao acao-cyan" onClick={() => setPagamento({ id: row.id, data: new Date().toISOString().slice(0, 10) })}>Baixar</button> : null}
-                        {row.situacao !== "cancelada" ? <button type="button" className="acao acao-cyan" onClick={() => void abrirNota(row)}>Nota</button> : null}
-                        {row.notas.map((item) => item.pdf_url ? <a key={item.id} className="acao acao-cyan inline-flex items-center gap-1" href={item.pdf_url} target="_blank" rel="noreferrer">PDF da nota <ExternalLink size={12} /></a> : (
-                          <button key={item.id} type="button" className="acao acao-cyan" disabled={baixarNota.isPending} onClick={() => {
-                            const aba = window.open("about:blank", "_blank");
-                            baixarNota.mutate(item.id, {
-                              onSuccess: (resultado) => {
-                                const url = resultado.data.pdf_url;
-                                if (aba) aba.location.href = url;
-                                else window.location.assign(url);
-                              },
-                              onError: () => aba?.close(),
-                            });
-                          }}>PDF da nota</button>
+                        {row.situacao !== "cancelada" ? <button type="button" className="acao acao-cyan" onClick={() => setExibir(row.id)}>Exibir nota fiscal</button> : null}
+                        {row.notas.map((item) => (
+                          <Badge key={`s-${item.id}`} value={(situacaoNota[item.status] ?? { tom: "pausada" }).tom}>{situacaoNota[item.status]?.texto ?? `Nota: ${item.status}`}</Badge>
                         ))}
+                        {row.situacao === "paga" && !row.notas.some(notaValida) ? <Badge value="recusado">Sem nota fiscal</Badge> : null}
                         {row.situacao === "aberta" ? <button type="button" className="acao acao-rose" onClick={() => excluir.mutate(row.id)}>Excluir</button> : null}
                       </div>
                     </td>
@@ -549,8 +571,8 @@ export function ContasReceberPage() {
               />
               <OpcaoLote
                 icone={<FileText size={18} />}
-                titulo="Emitir nota fiscal"
-                texto="Com o serviço e o ISS sugeridos pelos contratos do mês. Cobranças que já têm nota ficam de fora; sem contrato no mês, a tela avisa para emitir pela linha."
+                titulo="Emitir as notas que faltam"
+                texto="A nota sai sozinha quando a cobrança é criada. Aqui, só as que ficaram sem nota (erro no Asaas ou cobrança antiga), com o serviço e o ISS do relatório do mês."
                 alcance={paraNota.length}
                 total={selecionadas.length}
                 onEscolher={async () => {
@@ -588,6 +610,61 @@ export function ContasReceberPage() {
           </Card>
         </div>
       ) : null}
+      {exibir ? (() => {
+        const row = rows.find((item) => item.id === exibir) ?? (query.data?.data ?? []).find((item) => item.id === exibir);
+        if (!row) return null;
+        const valida = row.notas.some(notaValida);
+        return (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="exibir-nota-titulo">
+            <Card className="motion-pop grid w-full max-w-xl gap-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 id="exibir-nota-titulo" className="text-[15px] font-bold text-navy-900">Nota fiscal</h2>
+                  <p className="text-sm text-slate-500">{textoPlano(row.empresa_fantasia) || textoPlano(row.empresa_razao)} · {row.descricao} · {money(row.valor)}</p>
+                </div>
+                <button type="button" aria-label="Fechar" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" onClick={() => setExibir(null)}><X size={18} /></button>
+              </div>
+              {row.notas.length ? (
+                <ul className="grid gap-2">
+                  {row.notas.map((item) => (
+                    <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5">
+                      <div>
+                        <p className="font-semibold text-navy-900">{item.tipo === "Recrutamento" ? "Recrutamento e Seleção" : item.tipo === "Recorrente" ? "Administração de estagiários" : item.tipo} · {money(item.valor)}</p>
+                        <Badge value={(situacaoNota[item.status] ?? { tom: "pausada" }).tom}>{situacaoNota[item.status]?.texto ?? item.status}</Badge>
+                      </div>
+                      {notaValida(item) ? (
+                        <Button type="button" variant="secondary" disabled={baixarNota.isPending} onClick={() => {
+                          const aba = window.open("about:blank", "_blank");
+                          baixarNota.mutate(item.id, {
+                            onSuccess: (resultado) => {
+                              const url = resultado.data.pdf_url;
+                              if (aba) aba.location.href = url;
+                              else window.location.assign(url);
+                            },
+                            onError: () => aba?.close(),
+                          });
+                        }}><Download size={16} /> Baixar PDF</Button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : <Alerta tom="aviso">Esta cobrança ainda não tem nota fiscal.</Alerta>}
+              {!valida ? (
+                <p className="text-sm text-slate-500">A nota sai sozinha quando a cobrança é criada. Se ela deu erro ou a cobrança é anterior a isso, emita agora; sem relatório do mês (cobrança avulsa), confira o serviço à mão.</p>
+              ) : null}
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button type="button" variant="secondary" onClick={() => sincronizar.mutate(row.id)} disabled={sincronizar.isPending}><RefreshCw size={16} /> Atualizar situação</Button>
+                {!valida ? (
+                  <>
+                    <Button type="button" variant="secondary" onClick={() => { setExibir(null); void abrirNota(row); }}>Emitir à mão</Button>
+                    <Button type="button" disabled={emitirAgora.isPending} onClick={() => emitirAgora.mutate(row.id)}>{emitirAgora.isPending ? "Emitindo…" : "Emitir agora"}</Button>
+                  </>
+                ) : null}
+              </div>
+            </Card>
+          </div>
+        );
+      })() : null}
       {nota ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="nota-titulo">
           <Card className="motion-pop grid max-h-[90vh] w-full max-w-lg gap-4 overflow-auto">

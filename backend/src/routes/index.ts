@@ -1,3 +1,4 @@
+import { ContestacaoService, SITUACOES as SITUACOES_CONTESTACAO } from "../services/contestacao.service.js";
 import { randomUUID } from "node:crypto";
 import { verify } from "@node-rs/argon2";
 import type { FastifyInstance } from "fastify";
@@ -721,6 +722,13 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     iss: request.body.iss,
     descricao: request.body.descricao,
   })));
+  // Tenta de novo a nota automática (ex.: deu erro no Asaas ou a cobrança é anterior à emissão automática).
+  api.post("/api/v1/asaas/cobrancas/:id/nota/automatica", {
+    schema: { tags: ["asaas"], params: z.object({ id: z.string().uuid() }) },
+  }, async (request) => {
+    const resultado = await services.asaas.notaAutomatica(request.params.id);
+    return ok({ ...resultado, cobranca: (await services.asaas.listar({})).find((item) => item.id === request.params.id) });
+  });
   api.post("/api/v1/asaas/notas/:id/pdf", {
     schema: { tags: ["asaas"], params: z.object({ id: z.string().uuid() }) },
   }, async (request) => ok(await services.asaas.baixarNota(request.params.id)));
@@ -758,6 +766,29 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   }, async (request) => ok(await services.acesso.apagar(request.params.id, request.user)));
 
   const legado = new LegadoService(db);
+  // Contestações de fatura abertas pelas empresas no portal: a DNA Work acompanha e responde.
+  const contestacoes = new ContestacaoService(db);
+  api.get("/api/v1/contestacoes", {
+    schema: { tags: ["faturamento"], querystring: z.object({ situacao: z.enum(["pendentes", ...SITUACOES_CONTESTACAO]).optional() }) },
+  }, async (request) => ok(await contestacoes.listar({ situacao: request.query.situacao })));
+  api.get("/api/v1/contestacoes/pendentes", { schema: { tags: ["faturamento"] } }, async () => ok(await contestacoes.pendentes()));
+  api.patch("/api/v1/contestacoes/:id", {
+    schema: {
+      tags: ["faturamento"],
+      params: z.object({ id: z.string().uuid() }),
+      body: z.object({
+        situacao: z.enum(SITUACOES_CONTESTACAO),
+        resposta: z.string().max(4000).optional(),
+        linhas: z.array(z.object({ posicao: z.number().int().min(0).max(1000), valor: z.number().nonnegative().max(1_000_000) })).max(400).optional(),
+      }),
+    },
+  }, async (request) => ok(await contestacoes.responder(request.params.id, request.body, request.user.email, (idCobranca, itens) => services.asaas.ajustarValor(idCobranca, itens))));
+  // Nota fiscal automática: as notas de cada cobrança saem do relatório do mês (estágio e CLT), como na sugestão manual.
+  services.asaas.usarSugestaoDeNotas(async (idEmpresa, descricao, valor) => {
+    const competencia = competenciaDaDescricao(descricao);
+    if (!competencia) return notasSugeridas(valor, { estagio: 0, clt: 0 });
+    return legado.sugerirNotas(idEmpresa, competencia.mes, competencia.ano, valor, competencia.consolidado);
+  });
   const pagina = { page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(50) };
   api.get("/api/v1/faturamento", { schema: { tags: ["faturamento"], querystring: z.object({ ...pagina, empresa: z.string().optional(), fechamento: z.string().optional(), mes: z.string().optional(), ano: z.string().optional(), status: z.string().optional() }) } }, async (request) => {
     const result = await legado.faturamento(request.query);
@@ -770,9 +801,13 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     }
     return ok(result.data, { ...result.meta, asaas, conferencia });
   });
+  // Prévia antes de gerar os boletos: o relatório por candidato de cada empresa, para conferir o que cada uma vai pagar.
+  api.get("/api/v1/faturamento/boletos/previa", {
+    schema: { tags: ["faturamento"], querystring: z.object({ mes: z.string().regex(/^\d{1,2}$/), ano: z.string().regex(/^\d{4}$/) }) },
+  }, async (request) => ok(await services.asaas.previaBoletos(request.query.mes, request.query.ano, (idEmpresa) => legado.relatorioComEdicao(idEmpresa, request.query.mes, request.query.ano))));
   api.post("/api/v1/faturamento/boletos", {
-    schema: { tags: ["faturamento"], body: z.object({ mes: z.string().regex(/^\d{1,2}$/), ano: z.string().regex(/^\d{4}$/) }) },
-  }, async (request) => ok(await services.asaas.boletosDoMes(request.body.mes, request.body.ano, (idEmpresa) => legado.relatorioComEdicao(idEmpresa, request.body.mes, request.body.ano))));
+    schema: { tags: ["faturamento"], body: z.object({ mes: z.string().regex(/^\d{1,2}$/), ano: z.string().regex(/^\d{4}$/), empresas: z.array(z.string().min(1)).max(500).optional() }) },
+  }, async (request) => ok(await services.asaas.boletosDoMes(request.body.mes, request.body.ano, (idEmpresa) => legado.relatorioComEdicao(idEmpresa, request.body.mes, request.body.ano), request.body.empresas)));
   api.get("/api/v1/asaas/cobrancas/:id/nota", {
     schema: { tags: ["asaas"], params: z.object({ id: z.string().uuid() }) },
   }, async (request) => {

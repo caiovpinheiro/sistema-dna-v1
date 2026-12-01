@@ -3,10 +3,11 @@ import { useEffect, useState, type ComponentType } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { registrarPagina } from "../lib/voltar";
 import { api } from "@/lib/api";
+import { SinoNotificacoes, usePendentesContestacao } from "./notificacoes";
 import { cn } from "./ui";
 
 /** `externo`: abre `to` (URL completa) numa aba nova, em vez de navegar dentro do sistema. */
-type LinkItem = { id: string; to: string; label: string; end?: boolean; externo?: boolean };
+type LinkItem = { id: string; to: string; label: string; end?: boolean; externo?: boolean; contador?: number };
 
 const items = [
   { id: "painel", to: "/", label: "Painel", icon: LayoutDashboard, end: true },
@@ -55,6 +56,7 @@ const instituicaoLinks: LinkItem[] = [
 const financeLinks: LinkItem[] = [
   { id: "faturamento", to: "/financeiro/faturamento", label: "Gerar Faturamento" },
   { id: "contas", to: "/financeiro/contas-a-receber", label: "Contas a Receber" },
+  { id: "contestacoes", to: "/financeiro/contestacoes", label: "Contestações" },
   { id: "regua", to: "/financeiro/regua", label: "Régua de cobrança" },
   { id: "procfy", to: "/financeiro/relatorio-procfy", label: "Relatório Procfy" },
 ];
@@ -69,6 +71,7 @@ const CAMINHOS: Array<[string, string]> = [
   ["/financeiro/comissao", "comissao"],
   ["/financeiro/faturamento", "faturamento"],
   ["/financeiro/contas-a-receber", "contas"],
+  ["/financeiro/contestacoes", "contestacoes"],
   ["/financeiro/regua", "regua"],
   ["/financeiro/relatorio-procfy", "procfy"],
   ["/financeiro/holerite", "holerite"],
@@ -103,7 +106,7 @@ function SideGroup({ label, icon: Icon, active, expanded, links, onNavigate }: {
   icon: ComponentType<{ size?: number; className?: string }>;
   active: boolean;
   expanded: boolean;
-  links: Array<{ to: string; label: string; end?: boolean; externo?: boolean }>;
+  links: Array<{ to: string; label: string; end?: boolean; externo?: boolean; contador?: number }>;
   onNavigate: () => void;
 }) {
   if (!links.length) return null;
@@ -113,6 +116,7 @@ function SideGroup({ label, icon: Icon, active, expanded, links, onNavigate }: {
     else if (active) setOpen(true);
   }, [expanded, active]);
   const visivel = open && expanded;
+  const contador = links.reduce((soma, item) => soma + (item.contador ?? 0), 0);
   const subClass = ({ isActive }: { isActive: boolean }) => cn(
     "block rounded-lg px-3 py-1.5 text-[13px] font-medium transition duration-150",
     isActive ? "bg-white/10 text-cyan-100" : "text-slate-400 hover:bg-white/10 hover:text-white",
@@ -121,7 +125,10 @@ function SideGroup({ label, icon: Icon, active, expanded, links, onNavigate }: {
     <div className="grid gap-1">
       <button type="button" aria-expanded={visivel} title={label} onClick={() => setOpen((value) => !value)}
         className={cn("flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-[13px] font-semibold transition duration-150", active ? "bg-white/10 text-white" : "text-slate-300 hover:bg-white/10 hover:text-white")}>
-        <Icon size={18} className="shrink-0" />
+        <span className="relative shrink-0">
+          <Icon size={18} />
+          {contador && !visivel ? <span className="absolute -right-2 -top-2 grid h-4 w-4 place-items-center rounded-full bg-rose-600 text-[11px] font-black leading-none text-white" aria-label="Tem algo esperando resposta">!</span> : null}
+        </span>
         <span className={cn("min-w-0 overflow-hidden whitespace-nowrap text-left transition-all duration-300", expanded ? "max-w-56 opacity-100" : "max-w-0 opacity-0")}>{label}</span>
         <ChevronDown size={16} className={cn("ml-auto shrink-0 transition duration-200", expanded ? "" : "w-0 opacity-0", open ? "" : "-rotate-90")} />
       </button>
@@ -132,7 +139,10 @@ function SideGroup({ label, icon: Icon, active, expanded, links, onNavigate }: {
               {item.label} <ExternalLink size={12} className="shrink-0 opacity-70" />
             </a>
           ) : (
-            <NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate} className={subClass}>{item.label}</NavLink>
+            <NavLink key={item.to} to={item.to} end={item.end} onClick={onNavigate} className={(estado) => cn(subClass(estado), item.contador ? "flex items-center justify-between gap-2" : "")}>
+              {item.label}
+              {item.contador ? <span className="rounded-full bg-rose-600 px-1.5 text-[11px] font-bold leading-[18px] text-white" aria-label={`${item.contador} esperando resposta`}>{item.contador}</span> : null}
+            </NavLink>
           ))}
         </div>
       ) : null}
@@ -205,6 +215,9 @@ export function Shell({ email, admin, paginas, recursos, notify }: { email: stri
   }
 
   const permitido = (id: string) => admin || paginas.includes(id);
+  // Contestações de fatura esperando resposta: sino no topo e contador no menu Financeiro.
+  const veContestacoes = permitido("contestacoes") || permitido("contas");
+  const contestacoes = usePendentesContestacao(veContestacoes).data?.data?.total ?? 0;
   const triagem = <SideGroup label="Triagem" icon={Search} active={triagemActive} expanded={expanded} links={triagemLinks.filter((link) => permitido(link.id))} onNavigate={() => setOpen(false)} />;
   // DNA AI: só com o recurso ligado no servidor e a página "assistente" (administrador: sempre).
   const dnaAi = recursos?.dnaAi === true && permitido("assistente");
@@ -233,7 +246,7 @@ export function Shell({ email, admin, paginas, recursos, notify }: { email: stri
       <SideGroup label="Contratações" icon={Handshake} active={contratacaoActive} expanded={expanded} links={contratacaoLinks.filter((item) => permitido(item.id))} onNavigate={() => setOpen(false)} />
       <SideGroup label="Termos e documentos" icon={FileSignature} active={termoActive} expanded={expanded} links={termoLinks.filter((item) => permitido(item.id))} onNavigate={() => setOpen(false)} />
       <SideGroup label="Instituições" icon={GraduationCap} active={instituicaoActive} expanded={expanded} links={instituicaoLinks.filter((item) => permitido(item.id))} onNavigate={() => setOpen(false)} />
-      <SideGroup label="Financeiro" icon={Wallet} active={financeiroActive} expanded={expanded} links={financeLinks.filter((item) => permitido(item.id))} onNavigate={() => setOpen(false)} />
+      <SideGroup label="Financeiro" icon={Wallet} active={financeiroActive} expanded={expanded} links={financeLinks.filter((item) => permitido(item.id)).map((item) => item.id === "contestacoes" ? { ...item, contador: contestacoes } : item)} onNavigate={() => setOpen(false)} />
       <SideGroup label="Comissão" icon={Percent} active={comissaoActive} expanded={expanded} links={comissaoLinks.filter((item) => permitido(item.id))} onNavigate={() => setOpen(false)} />
       {permitido("holerite") ? (
         <NavLink to="/financeiro/holerite" onClick={() => setOpen(false)} title="Holerite" className={linkClass}>
@@ -306,15 +319,18 @@ export function Shell({ email, admin, paginas, recursos, notify }: { email: stri
         <header className="flex h-14 shrink-0 items-center gap-4 border-b border-white/10 bg-[#0e1014] px-4">
           <button className="grid h-9 w-9 place-items-center rounded-lg text-slate-300 hover:bg-white/10 lg:hidden" aria-label="Abrir menu" onClick={() => setOpen(true)}><Menu size={18} /></button>
           <p className="hidden text-sm font-semibold text-white sm:block">{tituloDaRota(pathname)}</p>
+          <div className="ml-auto flex items-center gap-1">
+          <SinoNotificacoes ativo={veContestacoes} notify={notify} />
           <button
             type="button"
-            className="ml-auto grid h-9 w-9 place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+            className="grid h-9 w-9 place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
             aria-label={escuro ? "Usar visual claro" : "Usar visual escuro"}
             title={escuro ? "Visual claro" : "Visual escuro"}
             onClick={() => setEscuro((atual) => !atual)}
           >
             {escuro ? <Sun size={18} /> : <Moon size={18} />}
           </button>
+          </div>
         </header>
         {/* O DNA AI ocupa a área inteira (chat com rolagem própria); as demais páginas têm margem e rolagem da página. */}
         <main className={cn("min-h-0 w-full flex-1", pathname.startsWith("/assistente") ? "overflow-hidden" : "overflow-y-auto p-4 md:p-6")}>

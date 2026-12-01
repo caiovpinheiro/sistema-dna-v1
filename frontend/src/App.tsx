@@ -21,6 +21,7 @@ import { EmpresasPage } from "@/pages/EmpresasPage";
 import { GruposEmpresasPage, ModeloFormPage } from "@/pages/GruposEmpresasPage";
 import { ComissaoConsultarPage, ComissaoEmpresasPage, GerarFaturamentoPage, GerarHoleritePage, RelatorioProcfyPage } from "@/pages/FinanceiroPage";
 import { ContasReceberPage } from "@/pages/ContasReceberPage";
+import { ContestacoesPage } from "@/pages/ContestacoesPage";
 import { ReguaCobrancaPage } from "@/pages/ReguaCobrancaPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { McpAutorizarPage } from "@/pages/McpAutorizarPage";
@@ -102,6 +103,7 @@ export function App() {
             <Route path="/termos/:id" element={<TermoDetailPage />} />
             <Route path="/financeiro/faturamento" element={<GerarFaturamentoPage />} />
             <Route path="/financeiro/contas-a-receber" element={<ContasReceberPage />} />
+            <Route path="/financeiro/contestacoes" element={<ContestacoesPage />} />
             <Route path="/financeiro/regua" element={<ReguaCobrancaPage />} />
             <Route path="/financeiro/relatorio-procfy" element={<RelatorioProcfyPage />} />
             <Route path="/financeiro/comissao" element={<ComissaoConsultarPage />} />

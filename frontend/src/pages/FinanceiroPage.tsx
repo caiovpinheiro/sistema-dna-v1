@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileSpreadsheet, FileText, ListChecks, Loader2, Receipt, Search, Send, Wallet, X } from "lucide-react";
+import { ChevronDown, FileSpreadsheet, FileText, ListChecks, Loader2, Receipt, Search, Send, Wallet, X } from "lucide-react";
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useConfirmacao } from "@/components/confirmacao";
@@ -175,6 +175,125 @@ function fechamento(valor: string | null) {
   return /^\d{1,2}$/.test(valor.trim()) ? `Dia ${valor.trim()}` : dateBr(valor);
 }
 
+type LinhaPrevia = {
+  idEmpresa: string;
+  empresa: string | null;
+  valor: number;
+  vencimento: string | null;
+  totalRelatorio: number | null;
+  fecha: boolean;
+  itens: Array<{ nome: string | null; cargo: string | null; modalidade: string | null; inicio?: string | null; situacao: string; valor: number; unidade?: string | null }>;
+};
+
+/**
+ * Prévia do "Gerar boletos do mês": antes de qualquer cobrança, o relatório de cada empresa com o valor de cada
+ * candidato. Só sai boleto das empresas marcadas, e só pode marcar quem tem relatório que fecha com a fatura (o
+ * relatório vira a composição da cobrança, que a empresa vê no portal).
+ */
+function PreviaBoletos({ mes, ano, onClose, onGerado }: { mes: string; ano: string; onClose: () => void; onGerado: (mensagem: string) => void }) {
+  const previa = useQuery({
+    queryKey: ["faturamento-previa", mes, ano],
+    queryFn: () => api<LinhaPrevia[]>(`/api/v1/faturamento/boletos/previa?${new URLSearchParams({ mes, ano })}`),
+  });
+  const linhas = previa.data?.data ?? [];
+  const podeGerar = (linha: LinhaPrevia) => linha.fecha && Boolean(linha.vencimento);
+  const [marcadas, setMarcadas] = useState<string[] | null>(null);
+  const escolhidas = marcadas ?? linhas.filter(podeGerar).map((linha) => linha.idEmpresa);
+  const [aberta, setAberta] = useState<string | null>(null);
+  const [erro, setErro] = useState("");
+  const gerar = useMutation({
+    mutationFn: () => api<{ gerados: number; falhas: Array<{ empresa: string | null; motivo: string }> }>("/api/v1/faturamento/boletos", {
+      method: "POST",
+      body: JSON.stringify({ mes, ano, empresas: escolhidas }),
+    }),
+    onSuccess: (resposta) => {
+      const falhas = resposta.data.falhas;
+      onGerado(`${resposta.data.gerados} boleto(s) gerado(s) com o relatório por candidato${falhas.length ? `. ${falhas.length} não saíram: ${falhas.slice(0, 3).map((f) => `${f.empresa ?? "empresa"} (${f.motivo})`).join("; ")}` : "."}`);
+    },
+    onError: (error: Error) => setErro(error.message),
+  });
+  const alternar = (id: string) => setMarcadas(escolhidas.includes(id) ? escolhidas.filter((item) => item !== id) : [...escolhidas, id]);
+  const totalEscolhido = linhas.filter((linha) => escolhidas.includes(linha.idEmpresa)).reduce((soma, linha) => soma + linha.valor, 0);
+  const naoFecham = linhas.filter((linha) => !podeGerar(linha)).length;
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="previa-titulo">
+      <Card className="motion-pop grid max-h-[90vh] w-full max-w-4xl grid-rows-[auto_minmax(0,1fr)_auto] gap-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="previa-titulo" className="text-[15px] font-bold text-navy-900">Conferir antes de gerar os boletos de {mes}/{ano}</h2>
+            <p className="text-sm text-slate-500">O que cada empresa vai pagar, por candidato. O relatório conferido vai junto com o boleto e aparece no portal da empresa.</p>
+          </div>
+          <button type="button" aria-label="Fechar" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" onClick={onClose}><X size={18} /></button>
+        </div>
+        <div className="min-h-0 overflow-y-auto">
+          {previa.isLoading ? <div className="grid gap-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-12" />)}</div> : null}
+          {previa.isError ? <Alerta tom="erro">{erroDe(previa.error, "Não foi possível montar a prévia.")}</Alerta> : null}
+          {!previa.isLoading && !previa.isError && !linhas.length ? <Empty title="Nada para gerar" text="Este mês não tem fatura em aberto sem boleto." /> : null}
+          {naoFecham ? <div className="mb-3"><Alerta tom="aviso">{naoFecham} empresa(s) não podem gerar boleto agora: o relatório não fecha com o valor da fatura, não existe ou o vencimento está inválido. Ajuste pelo botão Relatório na lista e abra a prévia de novo.</Alerta></div> : null}
+          <ul className="grid gap-2">
+            {linhas.map((linha) => {
+              const ok = podeGerar(linha);
+              const diferenca = linha.totalRelatorio === null ? null : Math.round((linha.valor - linha.totalRelatorio) * 100) / 100;
+              return (
+                <li key={linha.idEmpresa} className="rounded-xl border border-slate-200">
+                  <div className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                    <input type="checkbox" aria-label={`Gerar o boleto de ${linha.empresa ?? "empresa"}`} disabled={!ok} checked={ok && escolhidas.includes(linha.idEmpresa)} onChange={() => alternar(linha.idEmpresa)} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-navy-900">{linha.empresa ?? "Empresa"}</p>
+                      <p className="text-xs text-slate-500">Vencimento {linha.vencimento ? dateBr(linha.vencimento) : "inválido"} · {linha.itens.length} {linha.itens.length === 1 ? "candidato" : "candidatos"}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-semibold tabular-nums text-navy-900">{money(linha.valor)}</p>
+                      {linha.fecha ? <Badge value="ativa">Relatório confere</Badge>
+                        : linha.totalRelatorio === null ? <Badge value="recusado">Sem relatório</Badge>
+                        : <Badge value="recusado">Relatório {money(linha.totalRelatorio)} ({diferenca && diferenca > 0 ? "faltam" : "sobram"} {money(Math.abs(diferenca ?? 0))})</Badge>}
+                    </div>
+                    {linha.itens.length ? (
+                      <button type="button" className="acao acao-cyan inline-flex items-center gap-1" aria-expanded={aberta === linha.idEmpresa} onClick={() => setAberta(aberta === linha.idEmpresa ? null : linha.idEmpresa)}>
+                        Candidatos <ChevronDown size={13} className={aberta === linha.idEmpresa ? "rotate-180" : ""} />
+                      </button>
+                    ) : null}
+                  </div>
+                  {aberta === linha.idEmpresa ? (
+                    <div className="overflow-x-auto border-t border-slate-100">
+                      <table className="data-table min-w-[640px]">
+                        <thead><tr><th>Candidato</th><th>Cargo</th><th>Modalidade</th><th>Início</th><th>Situação</th><th className="text-right">Valor</th></tr></thead>
+                        <tbody>
+                          {linha.itens.map((item, i) => (
+                            <tr key={`${item.nome}-${i}`}>
+                              <td>{item.nome ?? "—"}{item.unidade ? <span className="block text-xs text-slate-500">{item.unidade}</span> : null}</td>
+                              <td>{item.cargo ?? "—"}</td>
+                              <td>{item.modalidade ?? "—"}</td>
+                              <td className="whitespace-nowrap">{item.inicio ? dateBr(item.inicio) : "—"}</td>
+                              <td>{item.situacao}</td>
+                              <td className="text-right tabular-nums">{money(item.valor)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                        <tfoot><tr><td colSpan={5} className="font-semibold">Total do relatório</td><td className="text-right font-semibold tabular-nums">{money(linha.totalRelatorio ?? 0)}</td></tr></tfoot>
+                      </table>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+          <p className="text-sm text-slate-600">{escolhidas.length} {escolhidas.length === 1 ? "empresa" : "empresas"} · {money(totalEscolhido)}</p>
+          {erro ? <p className="text-sm font-semibold text-rose-700">{erro}</p> : null}
+          <div className="flex gap-2">
+            <Button type="button" variant="secondary" onClick={onClose} disabled={gerar.isPending}>Cancelar</Button>
+            <Button type="button" disabled={!escolhidas.length || gerar.isPending} onClick={() => gerar.mutate()}>
+              <Receipt size={16} /> {gerar.isPending ? "Gerando…" : `Gerar ${escolhidas.length} ${escolhidas.length === 1 ? "boleto" : "boletos"}`}
+            </Button>
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 export function GerarFaturamentoPage() {
   const client = useQueryClient();
   const [confirmar, modalConfirmacao] = useConfirmacao();
@@ -192,20 +311,7 @@ export function GerarFaturamentoPage() {
     queryKey: ["faturamento", busca, pagina, rodada],
     queryFn: () => api<{ matriz: Array<{ razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null; status: string }>; itens: Array<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; tipo: string | null; datafechamento: string | null; itens: number; valor: number | null; status: string; envio: string | null; editado?: boolean }> }>(`/api/v1/faturamento?${new URLSearchParams({ ...busca, page: String(pagina), pageSize: String(TAMANHO) })}`),
   });
-  const boletos = useMutation({
-    mutationFn: () => api<{ gerados: number; falhas: Array<{ empresa: string | null; motivo: string }> }>("/api/v1/faturamento/boletos", {
-      method: "POST",
-      body: JSON.stringify({ mes: busca.mes, ano: busca.ano }),
-    }),
-    onSuccess: async (resposta) => {
-      const falhas = resposta.data.falhas.length;
-      setAviso(resposta.data.gerados === 0 && falhas === 0
-        ? "Este mês não tem fatura em aberto sem boleto."
-        : `${resposta.data.gerados} boleto(s) gerado(s)${falhas ? `. ${falhas} não saíram.` : "."}`);
-      await client.invalidateQueries({ queryKey: ["faturamento"] });
-    },
-    onError: (error: Error) => setAviso(error.message),
-  });
+  const [previa, setPrevia] = useState(false);
   async function enviarLote(ids: string[]) {
     setProgresso({ feito: 0, total: ids.length });
     setAviso("");
@@ -274,9 +380,7 @@ export function GerarFaturamentoPage() {
         titulo="Gerar faturamento"
         descricao="Calcula quanto cada empresa deve no mês e envia o relatório com o boleto do Asaas."
         acoes={(
-          <Button type="button" variant="secondary" disabled={boletos.isPending} onClick={async () => {
-            if (await confirmar({ titulo: `Gerar os boletos de ${busca.mes}/${busca.ano}?`, mensagem: "No Asaas, para as faturas em aberto que ainda não têm cobrança.", confirmar: "Gerar boletos", perigo: false })) boletos.mutate();
-          }}><Receipt size={16} /> {boletos.isPending ? "Gerando…" : "Gerar boletos do mês"}</Button>
+          <Button type="button" variant="secondary" onClick={() => setPrevia(true)}><Receipt size={16} /> Gerar boletos do mês</Button>
         )}
       />
       <dl className="grid gap-3 sm:grid-cols-2">
@@ -404,6 +508,13 @@ export function GerarFaturamentoPage() {
         <Empty title="Nenhuma empresa a faturar neste mês" text="As empresas com contratação ativa e valor de contrato aparecem aqui quando houver o que faturar." />
       )}
       {aberta ? <RelatorioEmpresaPainel empresaId={aberta} mes={busca.mes} ano={busca.ano} onClose={() => setAberta(null)} /> : null}
+      {previa ? (
+        <PreviaBoletos mes={busca.mes} ano={busca.ano} onClose={() => setPrevia(false)} onGerado={async (mensagem) => {
+          setPrevia(false);
+          setAviso(mensagem);
+          await client.invalidateQueries({ queryKey: ["faturamento"] });
+        }} />
+      ) : null}
     </div>
   );
 }
