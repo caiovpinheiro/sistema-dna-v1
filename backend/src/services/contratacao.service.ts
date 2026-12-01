@@ -42,7 +42,43 @@ type DocRescisao = {
   preview_url: string | null;
   enviado_em: string | null;
   zapsign_token: string | null;
+  assinantes?: string | null;
 };
+
+type Assinante = { papel: string; nome: string; email: string };
+
+const PAPEIS = ["Candidato", "Empresa", "Instituição de Ensino Diretor", "Agente"];
+
+/** Troca feita na tela para esta rescisão (JSON gravado em rescisao_documento.assinantes). */
+function lerAssinantes(valor: string | null | undefined): Assinante[] {
+  if (!valor) return [];
+  try {
+    const lista = JSON.parse(valor) as unknown;
+    if (!Array.isArray(lista)) return [];
+    return lista.flatMap((item) => {
+      const a = item as Partial<Assinante> | null;
+      if (!a || typeof a.papel !== "string" || typeof a.nome !== "string" || !a.nome.trim()) return [];
+      return [{ papel: a.papel, nome: a.nome.trim(), email: limparEmail(a.email) }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Aplica a troca de nome/e-mail por papel sobre as partes do cadastro; papel que não existia entra na ordem padrão. */
+function aplicarAssinantes(partes: ParteAssinatura[], troca: Assinante[]): ParteAssinatura[] {
+  if (!troca.length) return partes;
+  const porPapel = new Map(troca.map((item) => [item.papel, item]));
+  const lista = partes.map((item) => {
+    const novo = porPapel.get(item.papel);
+    return novo ? { ...item, nome: novo.nome, email: novo.email } : item;
+  });
+  for (const papel of PAPEIS) {
+    const novo = porPapel.get(papel);
+    if (novo && !lista.some((item) => item.papel === papel)) lista.push(parte(papel, novo.nome, novo.email));
+  }
+  return lista.sort((a, b) => PAPEIS.indexOf(a.papel) - PAPEIS.indexOf(b.papel));
+}
 
 export class ContratacaoService {
   constructor(
@@ -290,7 +326,7 @@ export class ContratacaoService {
       status: atual.assinatura || "Não assina digitalmente",
       enviado_em: atual.enviado_em,
       preview_url: atual.preview_url,
-      signatarios: locais.length ? locais : await this.partesLocais(id),
+      signatarios: locais.length ? locais : await this.partesLocais(id, atual),
     };
   }
 
@@ -298,7 +334,7 @@ export class ContratacaoService {
     this.ensureReady();
     const doc = await this.rescisaoAtual(id);
     if (doc.zapsign_token) return this.acompanharAssinatura(id);
-    const partes = await this.partesLocais(id);
+    const partes = await this.partesLocais(id, doc);
     const signers = partes.filter((item) => item.email.includes("@"));
     if (!signers.length) {
       throw new AppError(422, "EMAIL_AUSENTE", "Candidato ou empresa precisam ter e-mail para a assinatura digital.");
@@ -481,6 +517,7 @@ export class ContratacaoService {
       data_demissao: legacyToIso(doc.data_demissao),
       assinatura: doc.assinatura || "Não assina digitalmente",
       editavel: doc.assinatura !== "Assinado",
+      assinantes: (await this.partesLocais(id, doc)).map(({ papel, nome, email }) => ({ papel, nome, email })),
     };
   }
 
@@ -507,6 +544,7 @@ export class ContratacaoService {
       const nova = isoToLegacy(input.data_encerramento);
       if (nova !== current.data_demicao) await this.repo.corrigirDataDemissao(client, id, current.data_demicao, nova);
       await this.gravarRescisao(client, current, input);
+      if (input.assinantes) await this.repo.salvarAssinantesRescisao(client, id, JSON.stringify(input.assinantes));
       await this.repo.zerarAssinaturaRescisao(client, id);
       await client.query("COMMIT");
     } catch (error) {
@@ -526,7 +564,7 @@ export class ContratacaoService {
     return doc;
   }
 
-  private async partesLocais(id: number): Promise<ParteAssinatura[]> {
+  private async partesLocais(id: number, doc?: Pick<DocRescisao, "assinantes">): Promise<ParteAssinatura[]> {
     const base = await one<{
       candidato_nome: string | null;
       candidato_email: string | null;
@@ -557,7 +595,7 @@ export class ContratacaoService {
     if (escola) partes.push(parte("Instituição de Ensino Diretor", escola.diretor || escola.nome, escola.email));
     const agente = await this.agente();
     if (agente) partes.push(parte("Agente", agente.nome, agente.email));
-    return partes;
+    return aplicarAssinantes(partes, lerAssinantes(doc?.assinantes));
   }
 
   private async instituicao(id: string | null | undefined, nomeCadastro: string | null | undefined) {
@@ -633,17 +671,18 @@ export class ContratacaoService {
     `, [id]);
     const escola = await this.instituicao(row?.escola_id, row?.nome_escola);
     const bolsa = moneyToNumber(row?.salario ?? null);
+    const troca = new Map(lerAssinantes(doc.assinantes).map((item) => [item.papel, item.nome]));
     return {
       titulo: doc.nome,
-      candidato: row?.candidato_nome || "—",
+      candidato: troca.get("Candidato") || row?.candidato_nome || "—",
       cpf: row?.candidato_cpf || "—",
       emailCandidato: row?.candidato_email || "—",
       celular: row?.celular || "—",
       empresa: row?.empresa_nome || "—",
       cnpj: row?.cnpj || "—",
-      responsavelEmpresa: row?.responsavel || "—",
+      responsavelEmpresa: troca.get("Empresa") || row?.responsavel || "—",
       instituicao: escola?.nome || "—",
-      diretor: escola?.diretor || "—",
+      diretor: troca.get("Instituição de Ensino Diretor") || escola?.diretor || "—",
       cargo: row?.cargo || "—",
       modalidade: row?.modalidade || "—",
       cargaHoraria: row?.carga_horaria || "—",

@@ -158,6 +158,8 @@ export class ContratacaoRepository {
     await db.query(`ALTER TABLE dna_work.rescisao_documento ADD COLUMN IF NOT EXISTS signatarios text`);
     await db.query(`ALTER TABLE dna_work.rescisao_documento ADD COLUMN IF NOT EXISTS preview_url text`);
     await db.query(`ALTER TABLE dna_work.rescisao_documento ADD COLUMN IF NOT EXISTS enviado_em timestamp without time zone`);
+    // Quem assina, quando a equipe troca o nome ou e-mail só nesta rescisão (JSON [{papel, nome, email}]).
+    await db.query(`ALTER TABLE dna_work.rescisao_documento ADD COLUMN IF NOT EXISTS assinantes text`);
   }
 
   async salvarRescisao(db: Db, values: {
@@ -213,9 +215,10 @@ export class ContratacaoRepository {
       signatarios: string | null;
       preview_url: string | null;
       enviado_em: string | null;
+      assinantes: string | null;
     }>(db, `
       SELECT id, nome, motivo, motivo_interno, avaliacao, resumo, data_demissao, cargo, empresa, texto,
-             assinatura, sign_url, zapsign_token, signatarios, preview_url, enviado_em
+             assinatura, sign_url, zapsign_token, signatarios, preview_url, enviado_em, assinantes
       FROM dna_work.rescisao_documento
       WHERE id_contratacao = $1
       ORDER BY id
@@ -230,6 +233,11 @@ export class ContratacaoRepository {
           preview_url = NULL, enviado_em = NULL
       WHERE id_contratacao = $1
     `, [idContratacao]);
+  }
+
+  /** Grava quem assina esta rescisão (troca feita na tela; não muda empresa, escola nem candidato). */
+  async salvarAssinantesRescisao(db: Db, idContratacao: number, assinantes: string): Promise<void> {
+    await db.query(`UPDATE dna_work.rescisao_documento SET assinantes = $2 WHERE id_contratacao = $1`, [idContratacao, assinantes]);
   }
 
   /** Nova data de demissão; o fim previsto só acompanha quando tinha sido preenchido com a data antiga. */

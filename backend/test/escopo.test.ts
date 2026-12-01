@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { before, after } from "node:test";
+import zlib from "node:zlib";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import { ligarBancoEmbutido } from "./apoio/banco-embutido.js";
@@ -444,6 +445,63 @@ test("aba Rescisão: quem foi demitido com rescisão continua na busca e a resci
   assert.equal((await call("GET", `/api/v1/contratacoes/${demitida}/rescisao`)).json().data.editavel, false);
   const semDoc = await call("PATCH", `/api/v1/contratacoes/${semRescisao}/rescisao`, { data_encerramento: "2026-12-13", motivo: "Término" });
   assert.equal(semDoc.statusCode, 404);
+});
+
+test("rescisão: troca quem assina (nome e e-mail) só nesta rescisão, na ZapSign e no PDF", async () => {
+  const company = await call("POST", "/api/v1/empresas", { razao_social: "Empresa Assinantes Ltda", cnpj: cnpj(8), email: "rh@assinantes.com" });
+  const idEmpresa = company.json().data.id_empresa;
+  await db.query("UPDATE dna_work.empresa SET responsavel = 'Gerente Antigo' WHERE id_empresa::text = $1::text", [idEmpresa]);
+  const vaga = await call("POST", "/api/v1/vagas", { id_empresa: idEmpresa, cargo: "Estágio", tipo_vaga: 1, quantidade_posicoes: 1 });
+  const person = await call("POST", "/api/v1/candidatos", { nome: "Assinantes Teste", cpf: cpf(501), email: "assinantes501@example.com" });
+  const hired = await call("POST", "/api/v1/contratacoes", {
+    id_candidato: person.json().data.id_candidato, id_vaga: vaga.json().data.id_vaga, data_inicio: "2026-11-01",
+  }, { "idempotency-key": `assinantes-${Date.now()}` });
+  const id = hired.json().data.id_contratacao as number;
+  await call("POST", `/api/v1/contratacoes/${id}/encerrar`, { data_encerramento: "2026-12-10", motivo: "Término do contrato" });
+
+  type Parte = { papel: string; nome: string; email: string };
+  const empresaDe = (lista: Parte[]) => lista.find((item) => item.papel === "Empresa");
+  const antes = await call("GET", `/api/v1/contratacoes/${id}/rescisao`);
+  assert.deepEqual(empresaDe(antes.json().data.assinantes), { papel: "Empresa", nome: "Gerente Antigo", email: "rh@assinantes.com" });
+
+  await db.query("UPDATE dna_work.rescisao_documento SET assinatura = 'Aguardando', zapsign_token = 'tok-antigo' WHERE id_contratacao = $1", [id]);
+  const base = { data_encerramento: "2026-12-10", motivo: "Término do contrato" };
+  const editada = await call("PATCH", `/api/v1/contratacoes/${id}/rescisao`, {
+    ...base,
+    assinantes: [
+      { papel: "Candidato", nome: "Assinantes Teste", email: "assinantes501@example.com" },
+      { papel: "Empresa", nome: "Gerente Novo", email: "novo@assinantes.com" },
+    ],
+  });
+  assert.equal(editada.statusCode, 200);
+  assert.deepEqual(empresaDe(editada.json().data.assinantes), { papel: "Empresa", nome: "Gerente Novo", email: "novo@assinantes.com" });
+  assert.equal(editada.json().data.assinatura, "Não assina digitalmente");
+
+  // A lista que vai para a ZapSign e o PDF usam o nome novo; o cadastro da empresa não muda.
+  const assinatura = await call("GET", `/api/v1/contratacoes/${id}/assinatura`);
+  assert.deepEqual(
+    (assinatura.json().data.signatarios as Parte[]).filter((item) => item.papel === "Empresa").map((item) => [item.nome, item.email]),
+    [["Gerente Novo", "novo@assinantes.com"]],
+  );
+  const pdf = await app.inject({ method: "GET", url: `/api/v1/contratacoes/${id}/rescisao.pdf`, headers: { cookie: auth } });
+  // O conteúdo das páginas vem compactado (FlateDecode): abre cada stream antes de procurar o texto.
+  const cru = pdf.rawPayload.toString("latin1");
+  const bruto = [...cru.matchAll(/stream\r?\n([\s\S]*?)endstream/g)].map((m) => {
+    try { return zlib.inflateSync(Buffer.from(m[1], "latin1")).toString("latin1"); } catch { return ""; }
+  }).join("\n");
+  const hex = (texto: string) => Buffer.from(texto, "latin1").toString("hex").toUpperCase();
+  assert.ok(bruto.includes(hex("Gerente Novo")), "PDF com o gerente novo");
+  assert.ok(!bruto.includes(hex("Gerente Antigo")), "PDF sem o gerente antigo");
+  const cadastro = await db.query("SELECT responsavel, email FROM dna_work.empresa WHERE id_empresa::text = $1::text", [idEmpresa]);
+  assert.deepEqual(cadastro.rows[0], { responsavel: "Gerente Antigo", email: "rh@assinantes.com" });
+
+  // Editar de novo sem mandar quem assina mantém a troca.
+  const outra = await call("PATCH", `/api/v1/contratacoes/${id}/rescisao`, { ...base, resumo: "Atendimento" });
+  assert.equal(empresaDe(outra.json().data.assinantes)?.nome, "Gerente Novo");
+
+  // E-mail inválido é recusado.
+  const invalido = await call("PATCH", `/api/v1/contratacoes/${id}/rescisao`, { ...base, assinantes: [{ papel: "Empresa", nome: "X", email: "sem-arroba" }] });
+  assert.equal(invalido.statusCode, 422);
 });
 
 test("pesquisa candidatos e empresas com filtro e paginação", async () => {

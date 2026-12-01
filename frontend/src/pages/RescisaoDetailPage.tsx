@@ -59,6 +59,16 @@ type RescisaoSalva = {
   data_demissao: string | null;
   assinatura: string;
   editavel: boolean;
+  assinantes?: Assinante[];
+};
+
+type Assinante = { papel: string; nome: string; email: string };
+
+const ROTULO_PAPEL: Record<string, string> = {
+  Candidato: "Candidato",
+  Empresa: "Responsável da empresa",
+  "Instituição de Ensino Diretor": "Diretor da instituição",
+  Agente: "Agente de integração",
 };
 
 type ContratoFaltante = {
@@ -95,6 +105,7 @@ export function RescisaoDetailPage() {
   const [conferindo, setConferindo] = useState(false);
   const [editando, setEditando] = useState(false);
   const [salvo, setSalvo] = useState("");
+  const [assinantes, setAssinantes] = useState<Assinante[]>([]);
 
   const query = useQuery({
     queryKey: ["rescisao-contratacao", id],
@@ -161,6 +172,7 @@ export function RescisaoDetailPage() {
         motivo_interno: motivoInterno,
         avaliacao: avaliacao || undefined,
         resumo,
+        assinantes: assinantes.map((item) => ({ papel: item.papel, nome: item.nome.trim(), email: item.email.trim() })),
       }),
     }),
     onSuccess: async () => {
@@ -186,6 +198,7 @@ export function RescisaoDetailPage() {
     setAvaliacao(AVALIACOES.find((item) => item === salva.avaliacao) ?? "");
     setResumo(salva.resumo ?? "");
     setMotivoInterno(salva.motivo_interno ?? "");
+    setAssinantes((salva.assinantes ?? []).map((item) => ({ ...item })));
     setMessage("");
     setSalvo("");
     setPrevia(false);
@@ -196,6 +209,14 @@ export function RescisaoDetailPage() {
     setMessage("");
     if (!motivo || !dataDemissao) {
       setMessage("Preencha o motivo e a data de demissão.");
+      return;
+    }
+    if (assinantes.some((item) => !item.nome.trim())) {
+      setMessage("Informe o nome de todos que assinam.");
+      return;
+    }
+    if (assinantes.some((item) => item.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(item.email.trim()))) {
+      setMessage("Confira o e-mail de quem assina.");
       return;
     }
     salvarEdicao.mutate();
@@ -361,6 +382,33 @@ export function RescisaoDetailPage() {
           <Field label="Resumo das atividades">
             <Textarea aria-label="Resumo das atividades" value={resumo} onChange={(event) => setResumo(event.target.value)} rows={6} />
           </Field>
+
+          {editando && assinantes.length ? (
+            <div className="grid gap-3">
+              <div>
+                <span className="text-sm font-medium text-slate-700">Quem assina</span>
+                <p className="text-xs text-slate-500">Troque nome ou e-mail só nesta rescisão (por exemplo, um gerente que saiu da empresa). Muda a lista da ZapSign e os nomes no documento; os cadastros não mudam.</p>
+              </div>
+              {assinantes.map((item, index) => (
+                <div key={item.papel} className="grid gap-2 sm:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
+                  <span className="text-sm font-semibold text-navy-900">{ROTULO_PAPEL[item.papel] ?? item.papel}</span>
+                  <Input
+                    aria-label={`Nome de ${ROTULO_PAPEL[item.papel] ?? item.papel}`}
+                    placeholder="Nome"
+                    value={item.nome}
+                    onChange={(event) => setAssinantes((atual) => atual.map((parte, i) => (i === index ? { ...parte, nome: event.target.value } : parte)))}
+                  />
+                  <Input
+                    type="email"
+                    aria-label={`E-mail de ${ROTULO_PAPEL[item.papel] ?? item.papel}`}
+                    placeholder="E-mail"
+                    value={item.email}
+                    onChange={(event) => setAssinantes((atual) => atual.map((parte, i) => (i === index ? { ...parte, email: event.target.value } : parte)))}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           <Field label="Motivo interno (não vai no documento)">
             <Textarea aria-label="Motivo interno" value={motivoInterno} onChange={(event) => setMotivoInterno(event.target.value)} rows={4} placeholder="Anotação interna da equipe" />
