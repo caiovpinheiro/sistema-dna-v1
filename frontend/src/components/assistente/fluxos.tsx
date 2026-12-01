@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Check, History, MessageSquareReply, Search } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, History, ListChecks, MessageSquareReply, Search } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { Alerta } from "@/components/pagina";
 import { Button, Input, Skeleton, cn } from "@/components/ui";
@@ -18,6 +18,27 @@ export const FLUXOS: Record<string, Fluxo> = {
   "Quais candidatos estão aguardando atendimento?": "sem_resposta",
   "Ajude-me a responder um candidato.": "candidato",
 };
+
+const APRESENTACAO: Record<Fluxo, { Icone: typeof Search; dica: string }> = {
+  sem_resposta: { Icone: ListChecks, dica: "Escolha as etapas" },
+  candidato: { Icone: MessageSquareReply, dica: "Informe o candidato" },
+};
+
+/** Botão de sugestão que abre um bloco guiado: visualmente diferente das que enviam direto (cor, ícone, dica e seta). */
+export function SugestaoGuiada({ texto, fluxo, onAbrir, bloqueado }: { texto: string; fluxo: Fluxo; onAbrir: () => void; bloqueado: boolean }) {
+  const { Icone, dica } = APRESENTACAO[fluxo];
+  return (
+    <button type="button" disabled={bloqueado} onClick={onAbrir} aria-haspopup="dialog"
+      className="group flex items-center gap-3 rounded-xl border border-cyan-300 bg-cyan-50 px-4 py-3 text-left transition hover:border-cyan-500 hover:shadow-md disabled:opacity-50">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-cyan-700 text-white"><Icone size={18} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-navy-900">{texto}</span>
+        <span className="block text-xs font-medium text-cyan-700">{dica}</span>
+      </span>
+      <ChevronRight size={18} className="shrink-0 text-cyan-700 transition group-hover:translate-x-0.5" />
+    </button>
+  );
+}
 
 type EtapasCrm = {
   disponivel: boolean;
