@@ -1,28 +1,45 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Check, ChevronRight, History, ListChecks, MessageSquareReply, Search } from "lucide-react";
+import { ArrowLeft, BarChart3, BookOpen, Briefcase, Building2, Check, ChevronRight, History, ListChecks, MessageSquareReply, Search } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { Alerta } from "@/components/pagina";
 import { Button, Input, Skeleton, cn } from "@/components/ui";
 import { api } from "@/lib/api";
 import { BASE_ASSISTENTE, mensagemDeErro } from "@/lib/assistente";
+import { BlocoFormulario, FORMULARIOS, type FluxoFormulario } from "./formularios";
 
 /**
  * Blocos guiados do DNA AI: em vez de o atendente escrever o pedido livre, ele escolhe as etapas ou informa o candidato
  * e o bloco monta a pergunta certa (menos margem para pedidos fora do processo, mais ajuda no atendimento).
  */
-export type Fluxo = "sem_resposta" | "candidato";
+export type Fluxo = "sem_resposta" | "candidato" | FluxoFormulario;
 
 /** Sugestões que abrem um bloco em vez de enviar direto. */
 export const FLUXOS: Record<string, Fluxo> = {
   "Quais pessoas estão sem resposta?": "sem_resposta",
   "Quais candidatos estão aguardando atendimento?": "sem_resposta",
   "Ajude-me a responder um candidato.": "candidato",
+  "Quais vagas temos disponíveis?": "vagas",
+  "Quais empresas possuem vagas abertas?": "empresas",
+  "Analise meu desempenho nesta semana.": "desempenho",
+  "Consulte os procedimentos internos.": "procedimentos",
 };
 
 const APRESENTACAO: Record<Fluxo, { Icone: typeof Search; dica: string }> = {
   sem_resposta: { Icone: ListChecks, dica: "Escolha as etapas" },
   candidato: { Icone: MessageSquareReply, dica: "Informe o candidato" },
+  vagas: { Icone: Briefcase, dica: "Regime, cargo, cidade e empresa" },
+  empresas: { Icone: Building2, dica: "Regime e cidade" },
+  desempenho: { Icone: BarChart3, dica: "Período e o que ver" },
+  procedimentos: { Icone: BookOpen, dica: "Escolha o assunto" },
 };
+
+export const eFormulario = (f: Fluxo): f is FluxoFormulario => f in FORMULARIOS;
+
+/** Bloco de opções (vagas, empresas, desempenho, procedimentos) dentro da mesma moldura dos outros blocos. */
+export function FluxoOpcoes({ fluxo, onEnviar, onVoltar, bloqueado }: { fluxo: FluxoFormulario; onEnviar: (texto: string) => void; onVoltar: () => void; bloqueado: boolean }) {
+  const f = FORMULARIOS[fluxo];
+  return <Moldura titulo={f.titulo} subtitulo={f.subtitulo} onVoltar={onVoltar}><BlocoFormulario key={fluxo} formulario={f} onEnviar={onEnviar} bloqueado={bloqueado} /></Moldura>;
+}
 
 /** Botão de sugestão que abre um bloco guiado: visualmente diferente das que enviam direto (cor, ícone, dica e seta). */
 export function SugestaoGuiada({ texto, fluxo, onAbrir, bloqueado }: { texto: string; fluxo: Fluxo; onAbrir: () => void; bloqueado: boolean }) {

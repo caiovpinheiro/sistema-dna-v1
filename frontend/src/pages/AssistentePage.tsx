@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   CHAVE_COMPARTILHADAS, CHAVE_CONVERSAS, Historico, SeloCompartilhada, adicionarConversa, atualizarConversa, tituloDe,
 } from "@/components/assistente/historico";
-import { FLUXOS, FluxoCandidato, FluxoSemResposta, SugestaoGuiada, type Fluxo } from "@/components/assistente/fluxos";
+import { FLUXOS, FluxoCandidato, FluxoOpcoes, FluxoSemResposta, SugestaoGuiada, eFormulario, type Fluxo } from "@/components/assistente/fluxos";
 import { ChipsImagens, VisualizadorImagem, type ImagemPendente } from "@/components/assistente/imagens";
 import { BolhaUsuario, RespostaAssistente, idProvisorio, type MensagemTela } from "@/components/assistente/mensagem";
 import { Alerta } from "@/components/pagina";
@@ -612,7 +612,8 @@ function Chat({ estado }: { estado: EstadoAssistente }) {
               <span className="grid h-12 w-12 place-items-center rounded-full bg-cyan-700 text-white"><Sparkles size={22} /></span>
               <h1 className="text-2xl font-extrabold tracking-tight text-navy-900 sm:text-3xl">Como posso ajudar você hoje?</h1>
               {fluxo === "sem_resposta" ? <FluxoSemResposta onEnviar={enviarDoFluxo} onVoltar={() => setFluxo(null)} bloqueado={gerando} />
-                : fluxo === "candidato" ? <FluxoCandidato onEnviar={enviarDoFluxo} onVoltar={() => setFluxo(null)} bloqueado={gerando} /> : (
+                : fluxo === "candidato" ? <FluxoCandidato onEnviar={enviarDoFluxo} onVoltar={() => setFluxo(null)} bloqueado={gerando} />
+                : fluxo && eFormulario(fluxo) ? <FluxoOpcoes fluxo={fluxo} onEnviar={enviarDoFluxo} onVoltar={() => setFluxo(null)} bloqueado={gerando} /> : (
               <div className="grid w-full gap-2 sm:grid-cols-2">
                 {sugestoes.slice(0, 6).map((s) => FLUXOS[s] ? (
                   <SugestaoGuiada key={s} texto={s} fluxo={FLUXOS[s]} bloqueado={gerando} onAbrir={() => setFluxo(FLUXOS[s])} />
