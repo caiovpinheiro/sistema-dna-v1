@@ -65,11 +65,12 @@ before(async () => {
     }
     if (url.pathname === "/api/deals" && url.searchParams.get("stageId")) {
       const porEtapa = [
-        { id: "d1", number: 86915, contactId: "ct-conv-maria", stageId: "s-aguard", contact: { name: "Maria Souza" } },
-        { id: "d2", number: 50001, contactId: "ct-conv-joao", stageId: "s-aguard", contact: { name: "João Lima" } },
-        { id: "d3", number: 77001, contactId: "ct-conv-paula", stageId: "s-entrev", contact: { name: "Paula Rocha" } },
-        { id: "d4", number: 90001, contactId: "ct-conv-ia", stageId: "s-entrev", contact: { name: "Robô Teste" } },
-        { id: "d5", number: 60001, contactId: "ct-conv-ket", stageId: "s-atend", contact: { name: "Carlos Dias" } },
+        { id: "d1", number: 86915, contactId: "ct-conv-maria", stageId: "s-aguard", contact: { name: "Maria Souza" }, ownerId: EDU.id, owner: { id: EDU.id, name: EDU.name }, createdAt: new Date().toISOString() },
+        { id: "d2", number: 50001, contactId: "ct-conv-joao", stageId: "s-aguard", contact: { name: "João Lima" }, ownerId: EDU.id, owner: { id: EDU.id, name: EDU.name }, createdAt: "2026-10-01T10:00:00.000Z" },
+        { id: "d3", number: 77001, contactId: "ct-conv-paula", stageId: "s-entrev", contact: { name: "Paula Rocha" }, ownerId: DIO.id, owner: { id: DIO.id, name: DIO.name } },
+        { id: "d4", number: 90001, contactId: "ct-conv-ia", stageId: "s-entrev", contact: { name: "Robô Teste" }, ownerId: null, owner: null },
+        { id: "d5", number: 60001, contactId: "ct-conv-ket", stageId: "s-atend", contact: { name: "Carlos Dias" }, ownerId: KET.id, owner: { id: KET.id, name: KET.name } },
+        { id: "d6", number: 60002, contactId: "ct-sem-conversa", stageId: "s-atend", contact: { name: "Sem Conversa" }, ownerId: KET.id, owner: { id: KET.id, name: KET.name } },
       ].filter((d) => d.stageId === url.searchParams.get("stageId"));
       const perPage = Number(url.searchParams.get("perPage") ?? 30);
       return json(200, { items: porEtapa.slice(0, perPage), total: porEtapa.length, hasMore: false });
@@ -139,12 +140,12 @@ test("vínculo automático pelo nome e recorte: cada atendente só vê as própr
   assert.deepEqual([eu.dados.vinculado, eu.dados.atendente, eu.dados.origem], [true, "Eduardo Maia", "auto"]);
   assert.equal((await chamar(tKetly, "crm_meu_usuario")).dados.atendente, "Ketly Carvalho");
 
-  const abertas = await chamar(tEdu, "crm_meus_atendimentos", {});
+  const abertas = await chamar(tEdu, "crm_meus_atendimentos", { status: "abertas" });
   assert.deepEqual(abertas.dados.conversas.map((c: any) => c.contato), ["Maria Souza"]);
   assert.equal(abertas.dados.conversas[0].aguardando_resposta, true);
   assert.match(abertas.dados.conversas[0].ultima_mensagem, /\[telefone removido\]/);
   assert.ok(!abertas.corpo.includes("98888-7777") && !abertas.corpo.includes("5511988887777"), "telefone nunca sai");
-  const todas = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
+  const todas = await chamar(tEdu, "crm_meus_atendimentos", {});
   assert.deepEqual(todas.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza", "Maria Souza"]);
 
   // Mesmo se um dia o CRM passar a respeitar o filtro, o resultado é o mesmo.
@@ -247,8 +248,8 @@ test("pelo link do Bwipo (deal=NÚMERO): acha o negócio exato e lê a conversa 
 test("funil: volume por etapa e quem espera resposta há mais tempo, com link do Bwipo, recortado (próprios + fila) e completo para o admin", async () => {
   const funil = await chamar(tEdu, "crm_funil", { funil: "candidaturas" });
   assert.equal(funil.status, 200, funil.corpo);
-  assert.deepEqual(funil.dados.funis[0].etapas.map((e: any) => [e.nome, e.abertos]), [["Atendimento Candidatura", 1], ["Candidatura aguardando resposta", 2], ["Entrevista agendada", 2]]);
-  assert.equal(funil.dados.funis[0].total_abertos, 5);
+  assert.deepEqual(funil.dados.funis[0].etapas.map((e: any) => [e.nome, e.abertos]), [["Atendimento Candidatura", 2], ["Candidatura aguardando resposta", 2], ["Entrevista agendada", 2]]);
+  assert.equal(funil.dados.funis[0].total_abertos, 6);
 
   const edu = await chamar(tEdu, "crm_sem_resposta", { funil: "Candidaturas", depois_da_etapa: "Atendimento Candidatura" });
   assert.equal(edu.status, 200, edu.corpo);
@@ -284,8 +285,10 @@ test("quem tem POUCAS conversas entre milhares também vê as suas (o CRM ignora
   assert.equal(d.status, 200, d.corpo);
   assert.equal(d.dados.atendentes.length, 1, "colaborador vê só os próprios números");
   const k = d.dados.atendentes[0];
-  assert.deepEqual([k.atendente, k.abertas_agora, k.aguardando_resposta, k.nao_lidas], ["Ketly Carvalho", 1, 1, 2]);
-  assert.deepEqual(d.dados.maiores_esperas.map((e: any) => e.contato), ["Carlos Dias"]);
+  assert.deepEqual([k.atendente, k.total_cards, k.aguardando_resposta, k.sem_conversa], ["Ketly Carvalho", 2, 1, 1]);
+  assert.deepEqual(k.cards_por_etapa, [{ etapa: "Atendimento Candidatura", cards: 2 }]);
+  assert.deepEqual(d.dados.maiores_esperas.map((e: any) => [e.contato, e.etapa, e.negocio]), [["Carlos Dias", "Atendimento Candidatura", 60001]]);
+  assert.equal(d.dados.maiores_esperas[0].link_bwipo, "https://dnawork.bwipo.com/pipeline?pipeline=2&deal=60001");
   assert.ok(!d.corpo.includes("Paula"), "nada de outro atendente");
 
   // Lê a conversa só pelo id que veio do desempenho; a de outro atendente, não.
@@ -297,8 +300,9 @@ test("quem tem POUCAS conversas entre milhares também vê as suas (o CRM ignora
   await amb.db.query("UPDATE dna_work.app_usuario SET admin = true WHERE id = $1", [ze.id]);
   const equipe = await chamar(tZe, "crm_desempenho", { dias: 7 });
   assert.deepEqual(equipe.dados.atendentes.map((a: any) => a.atendente).sort(), ["Diogo Alves", "Eduardo Maia", "Ketly Carvalho"]);
-  const eduardo = await chamar(tZe, "crm_desempenho", { atendente: "eduardo" });
-  assert.deepEqual([eduardo.dados.atendentes[0].abertas_agora, eduardo.dados.atendentes[0].resolvidas_no_periodo], [1, 1]);
-  assert.match(String((await chamar(tZe, "crm_desempenho", { atendente: "fulano" })).texto), /Atendentes: Diogo Alves, Eduardo Maia, Ketly Carvalho/);
+  const eduardo = (await chamar(tZe, "crm_desempenho", { atendente: "eduardo" })).dados.atendentes[0];
+  // João: última conversa resolvida e com mensagem da equipe -> não está esperando; Maria: sim. Só o card da Maria é novo na semana.
+  assert.deepEqual([eduardo.total_cards, eduardo.aguardando_resposta, eduardo.novos_no_periodo], [2, 1, 1]);
+  assert.match(String((await chamar(tZe, "crm_desempenho", { atendente: "fulano" })).texto), /Donos de cards: Diogo Alves, Eduardo Maia, Ketly Carvalho/);
   await amb.db.query("UPDATE dna_work.app_usuario SET admin = false WHERE id = $1", [ze.id]);
 });

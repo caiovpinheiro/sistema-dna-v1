@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import type { ContextoFerramenta } from "../registro.js";
-import { podeVer, type ConversaCrm, type MensagemCrm } from "../../crm-atendimento/servico.js";
+import { podeVer, type ConversaCrm, type MensagemCrm, type NegocioCrm } from "../../crm-atendimento/servico.js";
 import { AVISO_TEXTO_LIVRE, limpar, redigirPii, saidaAviso } from "./comum.js";
 import { definir } from "./tipos.js";
 
@@ -115,7 +115,7 @@ export const crmMeusAtendimentos = definir({
   modulo: "crm", paginas: [], consumo: "servico_externo", limitePorHora: 120,
   finalidade: "Ver os próprios atendimentos em andamento no CRM.",
   entrada: z.object({
-    status: z.enum(["abertas", "todas"]).default("abertas").describe("abertas (padrão) ou todas."),
+    status: z.enum(["abertas", "todas"]).default("todas").describe("todas (padrão: a equipe não usa o status aberta/resolvida do CRM) ou só abertas."),
     busca: z.string().trim().min(2).max(80).optional().describe("Nome ou telefone do contato."),
     limite: z.number().int().min(1).max(25).default(15),
   }).strict(),
@@ -278,16 +278,45 @@ export const crmFunil = definir({
   },
 });
 
+// ---------------------------------------------------------------- trabalho pelo pipeline (cards e seus donos)
+// A equipe trabalha no kanban do CRM, não no inbox: o consultor move o card à mão e o DONO do card é quem atende.
+// O status da conversa (aberta/resolvida) não tem significado para eles; vale a ÚLTIMA mensagem da conversa mais recente.
+
+/** Colaborador vê os próprios cards e os sem dono (fila); administrador (atendenteId null) vê todos. */
+function podeVerCard(n: NegocioCrm, atendenteId: string | null): boolean {
+  if (!atendenteId) return true;
+  const dono = n.ownerId ?? n.owner?.id ?? null;
+  return !dono || dono === atendenteId;
+}
+
+/** Conversa mais recente de cada contato, aberta ou resolvida (o status não importa para a equipe). */
+async function ultimaConversaPorContato(servico: NonNullable<ContextoFerramenta["servicos"]["crmAtendimento"]>) {
+  const [abertas, resolvidas] = await Promise.all([servico.conversasAbertas(), servico.conversasResolvidas()]);
+  const porContato = new Map<string, ConversaCrm>();
+  for (const c of [...abertas.lista, ...resolvidas.lista]) {
+    const contato = c.contact?.id;
+    if (!contato) continue;
+    const atual = porContato.get(contato);
+    if (!atual || String(c.lastMessageAt ?? "") > String(atual.lastMessageAt ?? "")) porContato.set(contato, c);
+  }
+  return { porContato, atualizadoEm: abertas.atualizadoEm };
+}
+
+const horasDesde = (iso: string | null | undefined, agora: number) => {
+  const t = Date.parse(iso ?? "");
+  return Number.isFinite(t) ? Math.round(((agora - t) / 3_600_000) * 10) / 10 : null;
+};
+
 export const crmSemResposta = definir({
   nome: "crm_sem_resposta",
   titulo: "Quem está esperando resposta no funil",
   descricao:
-    "Lista os candidatos/leads cuja ÚLTIMA mensagem foi deles (aguardando resposta da equipe) nas etapas pedidas de um funil do CRM Bwipo, " +
-    "do que espera há MAIS tempo para o mais recente, com etapa, há quanto tempo espera, atendente, trecho da última mensagem e o LINK do negócio no Bwipo. " +
+    "Lista os cards do funil do CRM Bwipo cujo candidato mandou a ÚLTIMA mensagem (está esperando resposta da equipe), nas etapas pedidas, " +
+    "do que espera há MAIS tempo para o mais recente, com etapa, há quanto tempo espera, dono do card, trecho da última mensagem e o LINK do card no Bwipo. " +
     "Use para 'leads sem resposta', 'quem está esperando', 'mais antigos sem retorno'. `depois_da_etapa` = só as etapas posteriores a ela " +
-    "(ex.: 'Atendimento Candidatura'); ou `etapas` com os nomes. Mostre o link de cada um (o atendente clica e responde no Bwipo) e ofereça " +
-    "ler a conversa e sugerir a resposta (crm_conversa_candidato com negocio = o número). Colaborador vê os próprios atendimentos e a fila " +
-    "(IA ou sem atendente); administrador vê todos.",
+    "(ex.: 'Atendimento Candidatura'); ou `etapas` com os nomes. Atenção: a etapa 'Candidatura aguardando resposta' significa que a EQUIPE já respondeu " +
+    "e espera o candidato; um card ali aparece aqui só se o candidato voltou a escrever. Mostre o link de cada um e ofereça ler a conversa e sugerir a " +
+    "resposta (crm_conversa_candidato com negocio = o número). Colaborador vê os próprios cards e os sem dono; administrador vê todos.",
   modulo: "crm", paginas: [], consumo: "servico_externo", limitePorHora: 30,
   finalidade: "Priorizar quem está há mais tempo sem resposta.",
   entrada: z.object({
@@ -306,6 +335,7 @@ export const crmSemResposta = definir({
       horas_esperando: z.number().nullable(), atendente: z.string().nullable(), nao_lidas: z.number().int(),
       ultima_mensagem: z.string().nullable(), link_bwipo: z.string().url(),
     }).strict()),
+    atualizado_em: z.string(),
     aviso: saidaAviso,
   }).strict(),
   async executar(ctx, entrada) {
@@ -323,37 +353,26 @@ export const crmSemResposta = definir({
     }
     if (!etapas.length) throw new AppError(404, "ETAPA_NAO_ENCONTRADA", `Nenhuma etapa encontrada. Etapas: ${funil.etapas.map((e) => e.nome).join(" > ")}.`);
 
-    const [negociosPorEtapa, leitura] = await Promise.all([
-      emLotes(etapas, 4, (e) => servico.negociosAbertos(e.id)),
-      servico.conversasAbertas(),
-    ]);
-    const conversas = leitura.lista;
-    // Conversa mais recente de cada contato.
-    const porContato = new Map<string, ConversaCrm>();
-    for (const c of conversas) {
-      const contato = c.contact?.id;
-      if (!contato) continue;
-      const atual = porContato.get(contato);
-      if (!atual || String(c.lastMessageAt ?? "") > String(atual.lastMessageAt ?? "")) porContato.set(contato, c);
-    }
+    const [cards, conversas] = await Promise.all([servico.cardsDoFunil(funil), ultimaConversaPorContato(servico)]);
+    const nomeEtapa = new Map(etapas.map((e) => [e.id, e.nome]));
     const agora = Date.now();
     const itens: Array<z.infer<typeof itemSemResposta>> = [];
     const contagem = new Map<string, number>();
-    etapas.forEach((etapa, i) => {
-      for (const n of negociosPorEtapa[i]) {
-        const c = n.contactId ? porContato.get(n.contactId) : undefined;
-        if (!c || c.lastMessageDirection !== "in" || !podeVer(c, atendenteId) || typeof n.number !== "number") continue;
-        const desde = dataHora(c.lastInboundAt ?? c.lastMessageAt);
-        contagem.set(etapa.nome, (contagem.get(etapa.nome) ?? 0) + 1);
-        itens.push({
-          contato: limpar(c.contact?.name ?? n.contact?.name, 120), negocio: n.number, etapa: etapa.nome, aguardando_desde: desde,
-          horas_esperando: desde ? Math.round(((agora - new Date(desde).getTime()) / 3_600_000) * 10) / 10 : null,
-          atendente: limpar(c.assignedTo?.name, 80), nao_lidas: Number(c.unreadCount ?? 0),
-          ultima_mensagem: trecho(c.lastMessagePreview?.content, 160), link_bwipo: servico.linkNegocio(funil.numero, n.number),
-        });
-      }
-    });
-    itens.sort((a, b) => String(a.aguardando_desde ?? "9") .localeCompare(String(b.aguardando_desde ?? "9")));
+    for (const n of cards.lista) {
+      const etapa = n.stageId ? nomeEtapa.get(n.stageId) : undefined;
+      if (!etapa || !podeVerCard(n, atendenteId) || typeof n.number !== "number") continue;
+      const c = n.contactId ? conversas.porContato.get(n.contactId) : undefined;
+      if (!c || c.lastMessageDirection !== "in") continue;
+      const desde = dataHora(c.lastInboundAt ?? c.lastMessageAt);
+      contagem.set(etapa, (contagem.get(etapa) ?? 0) + 1);
+      itens.push({
+        contato: limpar(c.contact?.name ?? n.contact?.name, 120), negocio: n.number, etapa, aguardando_desde: desde,
+        horas_esperando: horasDesde(desde, agora),
+        atendente: limpar(n.owner?.name ?? c.assignedTo?.name, 80), nao_lidas: Number(c.unreadCount ?? 0),
+        ultima_mensagem: trecho(c.lastInboundPreview?.content ?? c.lastMessagePreview?.content, 160), link_bwipo: servico.linkNegocio(funil.numero, n.number),
+      });
+    }
+    itens.sort((a, b) => String(a.aguardando_desde ?? "9").localeCompare(String(b.aguardando_desde ?? "9")));
     return {
       dados: {
         funil: funil.nome,
@@ -361,9 +380,9 @@ export const crmSemResposta = definir({
         total_aguardando: itens.length,
         por_etapa: etapas.map((e) => ({ etapa: e.nome, aguardando: contagem.get(e.nome) ?? 0 })),
         itens: itens.slice(0, entrada.limite),
-        aviso: AVISO_CRM + (atendenteId ? " Inclui seus atendimentos e a fila (IA ou sem atendente); conversas de outros atendentes não aparecem." : "") +
-          " 'Aguardando' = a última mensagem da conversa foi do candidato. Ordem: quem espera há mais tempo primeiro." +
-          ` Conversas lidas do CRM em ${leitura.atualizadoEm} (atualiza sozinho a cada poucos minutos).`,
+        atualizado_em: conversas.atualizadoEm,
+        aviso: AVISO_CRM + (atendenteId ? " Inclui os seus cards e os sem dono; cards de outros consultores não aparecem." : "") +
+          " 'Aguardando' = a última mensagem da conversa mais recente do contato foi do candidato (aberta ou resolvida no CRM, tanto faz). Ordem: quem espera há mais tempo primeiro.",
       },
     };
   },
@@ -375,103 +394,116 @@ const itemSemResposta = z.object({
   ultima_mensagem: z.string().nullable(), link_bwipo: z.string(),
 });
 
-
-// ---------------------------------------------------------------- desempenho do atendente (período)
+// ---------------------------------------------------------------- desempenho do consultor (pelos cards do pipeline)
 
 const metricaAtendente = z.object({
   atendente: z.string(),
-  abertas_agora: z.number().int(),
+  total_cards: z.number().int(),
+  cards_por_etapa: z.array(z.object({ etapa: z.string(), cards: z.number().int() }).strict()),
   aguardando_resposta: z.number().int(),
   aguardando_mais_de_24h: z.number().int(),
   espera_mais_antiga_horas: z.number().nullable(),
-  nao_lidas: z.number().int(),
-  sem_resposta_humana: z.number().int(),
-  ativas_no_periodo: z.number().int(),
-  novas_no_periodo: z.number().int(),
-  resolvidas_no_periodo: z.number().int(),
+  sem_conversa: z.number().int(),
+  com_interacao_no_periodo: z.number().int(),
+  novos_no_periodo: z.number().int(),
 }).strict();
-
-function metricas(nome: string, abertas: ConversaCrm[], resolvidas: ConversaCrm[], desde: number, agora: number): z.infer<typeof metricaAtendente> {
-  const esperas = abertas.filter((c) => c.lastMessageDirection === "in")
-    .map((c) => (agora - Date.parse(c.lastInboundAt ?? c.lastMessageAt ?? "")) / 3_600_000).filter((h) => Number.isFinite(h));
-  const no = (iso?: string | null) => Date.parse(iso ?? "") >= desde;
-  return {
-    atendente: nome,
-    abertas_agora: abertas.length,
-    aguardando_resposta: esperas.length,
-    aguardando_mais_de_24h: esperas.filter((h) => h > 24).length,
-    espera_mais_antiga_horas: esperas.length ? Math.round(Math.max(...esperas) * 10) / 10 : null,
-    nao_lidas: abertas.reduce((t, c) => t + Number(c.unreadCount ?? 0), 0),
-    sem_resposta_humana: abertas.filter((c) => c.hasHumanReply === false).length,
-    ativas_no_periodo: abertas.filter((c) => no(c.lastMessageAt)).length + resolvidas.filter((c) => no(c.lastMessageAt)).length,
-    novas_no_periodo: [...abertas, ...resolvidas].filter((c) => no(c.createdAt)).length,
-    resolvidas_no_periodo: resolvidas.filter((c) => no(c.closedAt ?? c.updatedAt)).length,
-  };
-}
 
 export const crmDesempenho = definir({
   nome: "crm_desempenho",
   titulo: "Desempenho no atendimento (CRM)",
   descricao:
-    "Indicadores de atendimento no CRM Bwipo de um período (padrão: últimos 7 dias; máx. 14): conversas abertas agora, quantas aguardam resposta " +
-    "(e há mais de 24 h), espera mais antiga, não lidas, conversas sem nenhuma resposta humana, conversas ativas, novas e RESOLVIDAS no período, " +
-    "e as que esperam há mais tempo. Use para 'analise meu desempenho', 'como foi minha semana', 'quantos atendimentos resolvi'. " +
-    "Colaborador vê os PRÓPRIOS números; administrador vê os de toda a equipe (ou de um `atendente`). Combine com indicadores do painel se fizer sentido, " +
-    "mas deixe claro o que é do atendente e o que é geral. Não há tempo médio de resposta (a API do CRM não fornece).",
+    "Indicadores do consultor pelos CARDS que ele é dono no funil do CRM Bwipo (a equipe trabalha pelo pipeline, movendo os cards à mão): " +
+    "cards por etapa, quantos estão esperando resposta da equipe (a última mensagem foi do candidato) e há mais de 24 h, a espera mais antiga, " +
+    "cards sem conversa, cards com interação e cards novos no período (padrão: 7 dias; máx. 14), e os que esperam há mais tempo, com link. " +
+    "Use para 'analise meu desempenho', 'como foi minha semana', 'como está minha fila'. Colaborador vê os PRÓPRIOS números; administrador vê " +
+    "os de toda a equipe (ou de um `atendente`). Deixe claro o que é do consultor e o que é geral. Não há tempo médio de resposta nem histórico " +
+    "de movimentação dos cards (a API do CRM não fornece).",
   modulo: "crm", paginas: [], consumo: "servico_externo", limitePorHora: 30,
   finalidade: "Acompanhar o próprio desempenho no atendimento.",
   entrada: z.object({
     dias: z.number().int().min(1).max(14).default(7),
-    atendente: z.string().trim().min(2).max(80).optional().describe("Só administrador: nome do atendente."),
+    atendente: z.string().trim().min(2).max(80).optional().describe("Só administrador: nome do consultor."),
+    funil: z.string().trim().min(2).max(80).default("Candidaturas"),
   }).strict(),
   saida: z.object({
+    funil: z.string(),
     periodo: z.object({ de: z.string(), ate: z.string() }).strict(),
     atendentes: z.array(metricaAtendente),
     maiores_esperas: z.array(z.object({
-      contato: z.string().nullable(), atendente: z.string().nullable(), horas_esperando: z.number().nullable(), id_conversa: z.string(), ultima_mensagem: z.string().nullable(),
+      contato: z.string().nullable(), atendente: z.string().nullable(), etapa: z.string(), horas_esperando: z.number().nullable(),
+      negocio: z.number().int().nullable(), link_bwipo: z.string().nullable(), id_conversa: z.string(), ultima_mensagem: z.string().nullable(),
     }).strict()),
     atualizado_em: z.string(),
     aviso: saidaAviso,
   }).strict(),
   async executar(ctx, entrada) {
-    const { servico, atendenteId, atendenteNome } = await recorte(ctx);
+    const { atendenteId, atendenteNome } = await recorte(ctx);
+    const { servico, funil } = await acharFunil(ctx, entrada.funil);
     const agora = Date.now();
     const desde = agora - entrada.dias * 86_400_000;
-    const [abertas, resolvidas] = await Promise.all([servico.conversasAbertas(), servico.conversasResolvidas()]);
-    const humanos = (c: ConversaCrm) => c.assignedTo?.type === "HUMAN" && Boolean(c.assignedTo.id);
+    const [cards, conversas] = await Promise.all([servico.cardsDoFunil(funil), ultimaConversaPorContato(servico)]);
+    const nomeEtapa = new Map(funil.etapas.map((e) => [e.id, e.nome]));
+    const ordemEtapa = new Map(funil.etapas.map((e) => [e.nome, e.posicao]));
+    const donoDe = (n: NegocioCrm) => n.ownerId ?? n.owner?.id ?? null;
+
     let alvo: Array<{ id: string; nome: string }>;
     if (atendenteId) {
       alvo = [{ id: atendenteId, nome: atendenteNome ?? "Você" }];
     } else {
       const nomes = new Map<string, string>();
-      for (const c of [...abertas.lista, ...resolvidas.lista]) if (humanos(c)) nomes.set(c.assignedTo!.id!, c.assignedTo!.name ?? "?");
+      for (const n of cards.lista) { const d = donoDe(n); if (d) nomes.set(d, n.owner?.name ?? nomes.get(d) ?? "?"); }
       alvo = [...nomes].map(([id, nome]) => ({ id, nome }));
       if (entrada.atendente) {
         const p = normal(entrada.atendente);
+        const todos = alvo;
         alvo = alvo.filter((a) => normal(a.nome).includes(p));
-        if (!alvo.length) throw new AppError(404, "ATENDENTE_NAO_ENCONTRADO", `Atendente "${entrada.atendente}" não encontrado. Atendentes: ${[...nomes.values()].sort().join(", ")}.`);
+        if (!alvo.length) throw new AppError(404, "ATENDENTE_NAO_ENCONTRADO", `Consultor "${entrada.atendente}" não encontrado. Donos de cards: ${todos.map((a) => a.nome).sort().join(", ")}.`);
       }
     }
-    const de = (id: string) => (c: ConversaCrm) => c.assignedToId === id || c.assignedTo?.id === id;
-    const linhas = alvo.map((a) => metricas(a.nome, abertas.lista.filter(de(a.id)), resolvidas.lista.filter(de(a.id)), desde, agora))
-      .sort((x, y) => y.resolvidas_no_periodo - x.resolvidas_no_periodo || y.abertas_agora - x.abertas_agora);
-    const ids = new Set(alvo.map((a) => a.id));
-    const esperas = abertas.lista
-      .filter((c) => c.lastMessageDirection === "in" && ids.has(String(c.assignedTo?.id ?? c.assignedToId)))
-      .map((c) => ({ c, h: (agora - Date.parse(c.lastInboundAt ?? c.lastMessageAt ?? "")) / 3_600_000 }))
-      .filter((x) => Number.isFinite(x.h)).sort((a, b) => b.h - a.h).slice(0, 5);
+
+    const esperas: Array<{ n: NegocioCrm; c: ConversaCrm; h: number; etapa: string; dono: string }> = [];
+    const linhas = alvo.map((a) => {
+      const meus = cards.lista.filter((n) => donoDe(n) === a.id);
+      const porEtapa = new Map<string, number>();
+      let aguardando = 0, mais24 = 0, semConversa = 0, interacao = 0, novos = 0;
+      let maisAntiga: number | null = null;
+      for (const n of meus) {
+        const etapa = (n.stageId && nomeEtapa.get(n.stageId)) || "?";
+        porEtapa.set(etapa, (porEtapa.get(etapa) ?? 0) + 1);
+        if (Date.parse(n.createdAt ?? "") >= desde) novos++;
+        const c = n.contactId ? conversas.porContato.get(n.contactId) : undefined;
+        if (!c) { semConversa++; if (Date.parse(n.lastInteractionAt ?? "") >= desde) interacao++; continue; }
+        if (Date.parse(n.lastInteractionAt ?? c.lastMessageAt ?? "") >= desde || Date.parse(c.lastMessageAt ?? "") >= desde) interacao++;
+        if (c.lastMessageDirection === "in") {
+          const h = horasDesde(c.lastInboundAt ?? c.lastMessageAt, agora);
+          aguardando++;
+          if (h !== null) { if (h > 24) mais24++; maisAntiga = Math.max(maisAntiga ?? 0, h); esperas.push({ n, c, h, etapa, dono: a.nome }); }
+        }
+      }
+      return {
+        atendente: a.nome, total_cards: meus.length,
+        cards_por_etapa: [...porEtapa].map(([etapa, cards]) => ({ etapa, cards })).sort((x, y) => (ordemEtapa.get(x.etapa) ?? 99) - (ordemEtapa.get(y.etapa) ?? 99)),
+        aguardando_resposta: aguardando, aguardando_mais_de_24h: mais24, espera_mais_antiga_horas: maisAntiga,
+        sem_conversa: semConversa, com_interacao_no_periodo: interacao, novos_no_periodo: novos,
+      };
+    }).sort((x, y) => y.total_cards - x.total_cards);
+
+    esperas.sort((a, b) => b.h - a.h);
     return {
       dados: {
+        funil: funil.nome,
         periodo: { de: new Date(desde).toISOString(), ate: new Date(agora).toISOString() },
         atendentes: linhas,
-        maiores_esperas: esperas.map(({ c, h }) => ({
-          contato: limpar(c.contact?.name, 120), atendente: limpar(c.assignedTo?.name, 80), horas_esperando: Math.round(h * 10) / 10,
+        maiores_esperas: esperas.slice(0, 5).map(({ n, c, h, etapa, dono }) => ({
+          contato: limpar(c.contact?.name ?? n.contact?.name, 120), atendente: limpar(dono, 80), etapa, horas_esperando: h,
+          negocio: typeof n.number === "number" ? n.number : null,
+          link_bwipo: typeof n.number === "number" ? servico.linkNegocio(funil.numero, n.number) : null,
           id_conversa: c.id, ultima_mensagem: trecho(c.lastInboundPreview?.content ?? c.lastMessagePreview?.content, 160),
         })),
-        atualizado_em: abertas.atualizadoEm,
-        aviso: AVISO_CRM + " Conta só conversas ATRIBUÍDAS ao atendente no CRM (as da IA ou sem atendente ficam de fora). " +
-          "'Resolvidas' = encerradas no período; 'ativas' = com mensagem no período; 'sem resposta humana' = abertas em que nenhum humano respondeu ainda. " +
-          "Para ler uma conversa: crm_conversa_candidato com id_conversa.",
+        atualizado_em: cards.atualizadoEm,
+        aviso: AVISO_CRM + " Conta os cards ABERTOS no funil de que o consultor é dono (Ganho e Perdido ficam de fora). " +
+          "'Aguardando resposta' = a última mensagem da conversa mais recente do contato foi do candidato. 'Com interação' = card ou conversa com " +
+          "movimento no período. O CRM não informa quando um card mudou de etapa, então não há contagem de cards movidos.",
       },
     };
   },

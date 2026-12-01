@@ -25,9 +25,11 @@ type ConversaCrm = {
 type ListaConversas = { items?: ConversaCrm[]; hasMore?: boolean; nextCursor?: string | null };
 type MensagemCrm = { id?: string; content?: string | null; createdAt?: string; direction?: string; messageType?: string; senderName?: string | null; authorType?: string };
 type PipelineCrm = { id?: string; number?: number; name?: string; stages?: Array<{ id?: string; name?: string; position?: number }> };
+export type { NegocioCrm };
 export type Funil = { id: string; numero: number | null; nome: string; etapas: Array<{ id: string; nome: string; posicao: number }> };
 type NegocioCrm = {
   id?: string; number?: number; title?: string | null; status?: string | null; contactId?: string | null; stageId?: string | null; lastInteractionAt?: string | null;
+  ownerId?: string | null; owner?: { id?: string; name?: string | null } | null; createdAt?: string | null; updatedAt?: string | null;
   contact?: { name?: string | null } | null; stage?: { name?: string | null; pipeline?: { name?: string | null } | null } | null;
 };
 export type Negocio = { id: string; numero: number; titulo: string | null; status: string | null; contatoId: string; contato: string | null; etapa: string | null; funil: string | null };
@@ -225,11 +227,11 @@ export class CrmAtendimentoService {
   // ferramenta (medido: 10.000+ abertas, ~1 min); então cada leitura fica guardada (até 1 h) e é refeita em segundo plano quando tem
   // mais de 5 min e alguém consulta. Sem leitura nenhuma, espera até 15 s e, se não der, avisa para tentar de novo. Uma leitura é
   // feita ao subir o servidor (aquecer); depois, só quando alguém usa (sem varredura contínua).
-  private instantaneos = new Map<string, { quando: number; lista: ConversaCrm[] }>();
-  private lendo = new Map<string, Promise<ConversaCrm[]>>();
+  private instantaneos = new Map<string, { quando: number; lista: unknown[] }>();
+  private lendo = new Map<string, Promise<unknown[]>>();
 
-  private ler(chave: string, ler: () => Promise<ConversaCrm[]>): Promise<ConversaCrm[]> {
-    const andamento = this.lendo.get(chave);
+  private ler<T>(chave: string, ler: () => Promise<T[]>): Promise<T[]> {
+    const andamento = this.lendo.get(chave) as Promise<T[]> | undefined;
     if (andamento) return andamento;
     const p = ler()
       .then((lista) => { this.instantaneos.set(chave, { quando: Date.now(), lista }); return lista; })
@@ -238,8 +240,8 @@ export class CrmAtendimentoService {
     return p;
   }
 
-  private async instantaneo(chave: string, ler: () => Promise<ConversaCrm[]>, esperaMs: number): Promise<{ lista: ConversaCrm[]; atualizadoEm: string }> {
-    const cache = this.instantaneos.get(chave);
+  private async instantaneo<T>(chave: string, ler: () => Promise<T[]>, esperaMs: number): Promise<{ lista: T[]; atualizadoEm: string }> {
+    const cache = this.instantaneos.get(chave) as { quando: number; lista: T[] } | undefined;
     const idade = cache ? Date.now() - cache.quando : Infinity;
     if (cache && idade < 60 * 60_000) {
       if (idade > 5 * 60_000) void this.ler(chave, ler).catch(() => undefined);
@@ -251,7 +253,7 @@ export class CrmAtendimentoService {
     const lista = await Promise.race([leitura, tempo]).finally(() => clearTimeout(prazo));
     if (!lista) {
       leitura.catch(() => undefined);
-      throw new AppError(503, "CRM_PREPARANDO", "Estou carregando as conversas do CRM (primeira consulta depois de um tempo). Tente de novo em cerca de 1 minuto.");
+      throw new AppError(503, "CRM_PREPARANDO", "Estou carregando os dados do CRM (primeira consulta depois de um tempo). Tente de novo em cerca de 1 minuto.");
     }
     return { lista, atualizadoEm: new Date(this.instantaneos.get(chave)?.quando ?? Date.now()).toISOString() };
   }
@@ -277,8 +279,24 @@ export class CrmAtendimentoService {
     return this.instantaneo("abertas", () => this.paginas("OPEN", 150), esperaMs);
   }
 
+  /**
+   * Todos os cards (negócios) ABERTOS de um funil, com a etapa. A equipe trabalha pelo pipeline: o consultor move o card
+   * manualmente e o DONO do card (ownerId) é quem atende. Guardado como as conversas (atualiza em segundo plano).
+   */
+  async cardsDoFunil(funil: Funil, esperaMs = 15_000) {
+    return this.instantaneo(`funil:${funil.id}`, async () => {
+      const etapas = funil.etapas.filter((e) => !/^(ganho|perdido)$/i.test(e.nome.trim()));
+      const porEtapa: NegocioCrm[][] = [];
+      for (let i = 0; i < etapas.length; i += 4) {
+        porEtapa.push(...await Promise.all(etapas.slice(i, i + 4).map((e) => this.negociosAbertos(e.id, 5000))));
+      }
+      return porEtapa.flatMap((lista, i) => lista.map((n) => ({ ...n, stageId: n.stageId ?? etapas[i].id })));
+    }, esperaMs);
+  }
+
   /** Primeira leitura ao subir o servidor, para a primeira consulta não esperar. */
   aquecer(): void {
+    void this.funis().then((fs) => { const c = fs.find((f) => /candidat/i.test(f.nome)); if (c) void this.cardsDoFunil(c, 0).catch(() => undefined); }).catch(() => undefined);
     void this.conversasAbertas(0).catch(() => undefined);
     void this.conversasResolvidas(0).catch(() => undefined);
   }
