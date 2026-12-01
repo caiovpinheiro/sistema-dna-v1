@@ -9,7 +9,7 @@ export const INSTRUCAO_PADRAO =
 
 export const SUGESTOES = [
   "Quais vagas temos disponíveis?",
-  "Quais candidatos estão aguardando atendimento?",
+  "Quais pessoas estão sem resposta?",
   "Analise meu desempenho nesta semana.",
   "Consulte os procedimentos internos.",
   "Ajude-me a responder um candidato.",

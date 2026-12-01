@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
-import { nomeCorresponde } from "../src/crm-atendimento/servico.js";
+import { CrmAtendimentoService, nomeCorresponde } from "../src/crm-atendimento/servico.js";
 import { criarAmbiente, criarIntegracao, criarUsuario, loginBootstrap, obterTokens, requisicaoInterna, type Ambiente, type UsuarioTeste } from "./mcp-suporte.js";
 
 // Atendimento no CRM Bwipo pelas ferramentas MCP, contra um CRM falso que imita os endpoints reais
@@ -57,6 +57,7 @@ before(async () => {
     }
     if (url.pathname === "/api/pipelines") {
       return json(200, [{ id: "p-cand", number: 2, name: "Candidaturas", stages: [
+        { id: "s-ia", name: "Atendimento IA - Inicial", position: 1 },
         { id: "s-atend", name: "Atendimento Candidatura", position: 4 },
         { id: "s-aguard", name: "Candidatura aguardando resposta", position: 5 },
         { id: "s-entrev", name: "Entrevista agendada", position: 9 },
@@ -70,6 +71,7 @@ before(async () => {
         { id: "d3", number: 77001, contactId: "ct-conv-paula", stageId: "s-entrev", contact: { name: "Paula Rocha" }, ownerId: DIO.id, owner: { id: DIO.id, name: DIO.name } },
         { id: "d4", number: 90001, contactId: "ct-conv-ia", stageId: "s-entrev", contact: { name: "Robô Teste" }, ownerId: null, owner: null },
         { id: "d5", number: 60001, contactId: "ct-conv-ket", stageId: "s-atend", contact: { name: "Carlos Dias" }, ownerId: KET.id, owner: { id: KET.id, name: KET.name } },
+        { id: "d7", number: 10001, contactId: "ct-conv-ia", stageId: "s-ia", contact: { name: "Robô Teste" }, ownerId: null, owner: null },
         { id: "d6", number: 60002, contactId: "ct-sem-conversa", stageId: "s-atend", contact: { name: "Sem Conversa" }, ownerId: KET.id, owner: { id: KET.id, name: KET.name } },
       ].filter((d) => d.stageId === url.searchParams.get("stageId"));
       const perPage = Number(url.searchParams.get("perPage") ?? 30);
@@ -248,8 +250,9 @@ test("pelo link do Bwipo (deal=NÚMERO): acha o negócio exato e lê a conversa 
 test("funil: volume por etapa e quem espera resposta há mais tempo, com link do Bwipo, recortado (próprios + fila) e completo para o admin", async () => {
   const funil = await chamar(tEdu, "crm_funil", { funil: "candidaturas" });
   assert.equal(funil.status, 200, funil.corpo);
-  assert.deepEqual(funil.dados.funis[0].etapas.map((e: any) => [e.nome, e.abertos]), [["Atendimento Candidatura", 2], ["Candidatura aguardando resposta", 2], ["Entrevista agendada", 2]]);
-  assert.equal(funil.dados.funis[0].total_abertos, 6);
+  assert.deepEqual(funil.dados.funis[0].etapas.map((e: any) => [e.nome, e.abertos]), [["Atendimento IA - Inicial", 1], ["Atendimento Candidatura", 2], ["Candidatura aguardando resposta", 2], ["Entrevista agendada", 2]]);
+  assert.equal(funil.dados.funis[0].total_abertos, 7);
+  assert.deepEqual(funil.dados.funis[0].etapas.filter((e: any) => e.automatica).map((e: any) => e.nome), ["Atendimento IA - Inicial"]);
 
   const edu = await chamar(tEdu, "crm_sem_resposta", { funil: "Candidaturas", depois_da_etapa: "Atendimento Candidatura" });
   assert.equal(edu.status, 200, edu.corpo);
@@ -264,12 +267,18 @@ test("funil: volume por etapa e quem espera resposta há mais tempo, com link do
   await amb.db.query("UPDATE dna_work.app_usuario SET admin = true WHERE id = $1", [ze.id]);
   const adm = await chamar(tZe, "crm_sem_resposta", { depois_da_etapa: "atendimento candidatura" });
   assert.deepEqual(adm.dados.itens.map((i: any) => i.contato), ["Paula Rocha", "Robô Teste", "Maria Souza"]);
+  // Sem filtro de etapa: só as etapas da operação (o card na etapa da IA não entra, nem repete o contato).
+  const todasOp = await chamar(tZe, "crm_sem_resposta", {});
+  assert.deepEqual(todasOp.dados.etapas_consideradas, ["Atendimento Candidatura", "Candidatura aguardando resposta", "Entrevista agendada"]);
+  assert.deepEqual(todasOp.dados.itens.map((i: any) => i.negocio), [77001, 90001, 86915, 60001]);
+  // Pedida pelo nome, a etapa automática entra.
+  assert.deepEqual((await chamar(tZe, "crm_sem_resposta", { etapas: ["Atendimento IA"] })).dados.itens.map((i: any) => i.negocio), [10001]);
   await amb.db.query("UPDATE dna_work.app_usuario SET admin = false WHERE id = $1", [ze.id]);
 
   // Etapa ou funil inexistente: erro claro com os nomes válidos.
   const ruim = await chamar(tEdu, "crm_sem_resposta", { depois_da_etapa: "nao existe" });
   assert.equal(ruim.falhou, true);
-  assert.match(String(ruim.texto), /Etapas: Atendimento Candidatura > /);
+  assert.match(String(ruim.texto), /Etapas: Atendimento IA - Inicial > Atendimento Candidatura > /);
   // Conversa da fila (IA) pode ser lida pelo colaborador; a do Diogo não.
   assert.equal((await chamar(tEdu, "crm_conversa_candidato", { negocio: "90001" })).dados.encontrada, false, "90001 não está no fake de busca por número");
   assert.equal((await chamar(tEdu, "crm_conversa_candidato", { busca: "robô" })).dados.encontrada, true);
@@ -305,4 +314,17 @@ test("quem tem POUCAS conversas entre milhares também vê as suas (o CRM ignora
   assert.deepEqual([eduardo.total_cards, eduardo.aguardando_resposta, eduardo.novos_no_periodo], [2, 1, 1]);
   assert.match(String((await chamar(tZe, "crm_desempenho", { atendente: "fulano" })).texto), /Donos de cards: Diogo Alves, Eduardo Maia, Ketly Carvalho/);
   await amb.db.query("UPDATE dna_work.app_usuario SET admin = false WHERE id = $1", [ze.id]);
+});
+
+test("bloco \"Quais pessoas estão sem resposta?\": etapas do funil com a contagem dos cards do colaborador (próprios + sem dono)", async () => {
+  const svc = new CrmAtendimentoService(amb.db);
+  const ketlyEtapas = await svc.etapasParaUsuario({ id: ketly.id, nome: "Ketly Carvalho da Silva" }, false);
+  assert.equal(ketlyEtapas.funil, "Candidaturas");
+  assert.equal(ketlyEtapas.recorte, "proprios");
+  assert.deepEqual(ketlyEtapas.etapas.map((e) => [e.nome, e.cards]), [["Atendimento Candidatura", 2], ["Candidatura aguardando resposta", 0], ["Entrevista agendada", 1]], "Ganho fica de fora; o card sem dono (IA) conta");
+  const adm = await svc.etapasParaUsuario({ id: ze.id, nome: "José Ninguém" }, true);
+  assert.deepEqual(adm.etapas.map((e) => e.cards), [2, 2, 2]);
+  const semVinculo = await svc.etapasParaUsuario({ id: "00000000-0000-4000-8000-000000000000", nome: "Fulano Inexistente" }, false);
+  assert.equal(semVinculo.recorte, "sem_vinculo");
+  assert.deepEqual(semVinculo.etapas.map((e) => e.cards), [null, null, null]);
 });

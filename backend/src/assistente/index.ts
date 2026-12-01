@@ -20,7 +20,10 @@ const pagina = z.object({ antes: z.string().datetime({ offset: true }).optional(
  * conferem aqui o usuário real e a flag DNA_AI_ENABLED. As de /api/v1/configuracoes/assistente/* são só do administrador
  * (hook global do prefixo /configuracoes) e funcionam com o assistente desligado, para configurar antes de ligar.
  */
-export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; config: AppConfig; crm?: CrmAtendimentoService }) {
+export function registrarAssistente(app: FastifyInstance, deps: {
+  db: Pool; config: AppConfig; crm?: CrmAtendimentoService;
+  acesso?: { daSessao(sub: string, email?: string): Promise<{ admin: boolean }> };
+}) {
   const svc = new AssistenteService({ db: deps.db, config: deps.config, log: app.log, mcp: () => app.mcp });
   const api = app.withTypeProvider<ZodTypeProvider>();
   const usuario = async (request: FastifyRequest) => {
@@ -32,6 +35,19 @@ export function registrarAssistente(app: FastifyInstance, deps: { db: Pool; conf
   api.get(`${base}/estado`, async (request) => {
     svc.exigirLigado();
     return ok(await svc.estado(await svc.usuarioDaSessao(String(request.user?.sub ?? ""))));
+  });
+
+  // Bloco guiado "Quais pessoas estão sem resposta?": etapas do funil para o colaborador escolher (com a contagem dos cards dele).
+  api.get(`${base}/crm/etapas`, async (request) => {
+    const u = await usuario(request);
+    if (!deps.crm) return ok({ disponivel: false, funil: null, etapas: [], recorte: "sem_vinculo", contagem: false });
+    const sessao = deps.acesso ? await deps.acesso.daSessao(String(request.user?.sub ?? ""), (request.user as { email?: string } | undefined)?.email) : { admin: false };
+    try {
+      return ok({ disponivel: true, ...(await deps.crm.etapasParaUsuario(u, sessao.admin)) });
+    } catch (e) {
+      if (e instanceof AppError && e.statusCode < 500) throw e;
+      return ok({ disponivel: false, funil: null, etapas: [], recorte: "sem_vinculo", contagem: false });
+    }
   });
 
   api.get(`${base}/conversas`, { schema: { querystring: pagina } }, async (request) => {

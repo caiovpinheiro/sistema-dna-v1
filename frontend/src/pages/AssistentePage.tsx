@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   CHAVE_COMPARTILHADAS, CHAVE_CONVERSAS, Historico, SeloCompartilhada, adicionarConversa, atualizarConversa, tituloDe,
 } from "@/components/assistente/historico";
+import { FLUXOS, FluxoCandidato, FluxoSemResposta, type Fluxo } from "@/components/assistente/fluxos";
 import { ChipsImagens, VisualizadorImagem, type ImagemPendente } from "@/components/assistente/imagens";
 import { BolhaUsuario, RespostaAssistente, idProvisorio, type MensagemTela } from "@/components/assistente/mensagem";
 import { Alerta } from "@/components/pagina";
@@ -130,6 +131,9 @@ function Chat({ estado }: { estado: EstadoAssistente }) {
   const [gerando, setGerando] = useState(false);
   const [erroEnvio, setErroEnvio] = useState("");
   const [rascunho, setRascunho] = useState("");
+  /** Bloco guiado aberto na tela inicial (sem resposta / ajudar candidato). */
+  const [fluxo, setFluxo] = useState<Fluxo | null>(null);
+  useEffect(() => { setFluxo(null); }, [conversaId]);
   const [pendentes, setPendentes] = useState<ImagemPendente[]>([]);
   const [avisoAnexo, setAvisoAnexo] = useState("");
   const [arrastando, setArrastando] = useState(false);
@@ -442,6 +446,7 @@ function Chat({ estado }: { estado: EstadoAssistente }) {
 
   function novaConversa() {
     setGavetaAberta(false);
+    setFluxo(null);
     setRascunho("");
     setParams({});
   }
@@ -536,6 +541,7 @@ function Chat({ estado }: { estado: EstadoAssistente }) {
   const cancelarCompartilhar = useCallback(() => setConfirmarCompartilhar(false), []);
 
   const sugestoes = estado.sugestoes?.length ? estado.sugestoes : SUGESTOES_PADRAO;
+  const enviarDoFluxo = (texto: string) => { setFluxo(null); void enviar(texto); };
   const uso = estado.uso;
   const vazio = !carregando && !erroCarga && mensagens.length === 0;
   const ultimaAssistente = mensagens.length && mensagens[mensagens.length - 1].papel === "assistant" ? mensagens[mensagens.length - 1].id : null;
@@ -605,14 +611,17 @@ function Chat({ estado }: { estado: EstadoAssistente }) {
             <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center gap-6 px-4 py-10 text-center">
               <span className="grid h-12 w-12 place-items-center rounded-full bg-cyan-700 text-white"><Sparkles size={22} /></span>
               <h1 className="text-2xl font-extrabold tracking-tight text-navy-900 sm:text-3xl">Como posso ajudar você hoje?</h1>
+              {fluxo === "sem_resposta" ? <FluxoSemResposta onEnviar={enviarDoFluxo} onVoltar={() => setFluxo(null)} bloqueado={gerando} />
+                : fluxo === "candidato" ? <FluxoCandidato onEnviar={enviarDoFluxo} onVoltar={() => setFluxo(null)} bloqueado={gerando} /> : (
               <div className="grid w-full gap-2 sm:grid-cols-2">
                 {sugestoes.slice(0, 6).map((s) => (
-                  <button key={s} type="button" disabled={gerando} onClick={() => void enviar(s)}
+                  <button key={s} type="button" disabled={gerando} onClick={() => (FLUXOS[s] ? setFluxo(FLUXOS[s]) : void enviar(s))}
                     className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm text-slate-700 transition hover:border-cyan-300 hover:bg-cyan-50 disabled:opacity-50">
                     {s}
                   </button>
                 ))}
               </div>
+              )}
             </div>
           ) : (
             <div className="mx-auto grid max-w-3xl gap-6 px-4 py-6">

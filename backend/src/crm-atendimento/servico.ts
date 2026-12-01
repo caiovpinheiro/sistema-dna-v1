@@ -50,6 +50,22 @@ export function nomeCorresponde(nomeCrm: string, nomePainel: string): boolean {
   return i === crm.length;
 }
 
+/**
+ * Etapas só de automação (CRM + agente de IA): captação dos dados, resumo do currículo e cruzamento com as vagas (Lead de Entrada,
+ * Atendimento IA - Inicial, Match de Vagas - Início) e criação de leads/disparos de WhatsApp (Ativações). Ninguém da operação
+ * atende nelas: ficam fora dos blocos e das listas da operação, salvo se pedidas pelo nome.
+ */
+const ETAPAS_AUTOMATICAS = [/^lead de entrada$/, /^atendimento ia\b/, /^match de vagas\b/, /^ativacoes$/];
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+export function etapaAutomatica(nome: string): boolean {
+  const n = semAcento(nome);
+  return ETAPAS_AUTOMATICAS.some((r) => r.test(n));
+}
+/** Etapa em que a operação trabalha: nem automática, nem final (Ganho/Perdido). */
+export function etapaDaOperacao(nome: string): boolean {
+  return !etapaAutomatica(nome) && !/^(ganho|perdido)$/.test(semAcento(nome));
+}
+
 /** Pode ver a conversa? Administrador (atendenteId null) vê todas; os demais, as próprias e as da FILA (IA ou sem atendente). */
 export function podeVer(c: ConversaCrm, atendenteId: string | null): boolean {
   if (!atendenteId) return true;
@@ -292,6 +308,27 @@ export class CrmAtendimentoService {
       }
       return porEtapa.flatMap((lista, i) => lista.map((n) => ({ ...n, stageId: n.stageId ?? etapas[i].id })));
     }, esperaMs);
+  }
+
+  /**
+   * Etapas do funil Candidaturas para o bloco "Quais pessoas estão sem resposta?" do DNA AI, com quantos cards o colaborador
+   * tem em cada uma (próprios + sem dono; administrador: todos). Sem a leitura dos cards pronta em 3 s, vai sem contagem.
+   */
+  async etapasParaUsuario(usuario: { id: string; nome: string }, admin: boolean) {
+    const funil = (await this.funis()).find((f) => /candidat/i.test(f.nome));
+    if (!funil) return { funil: null, etapas: [], recorte: "todos" as const, contagem: false };
+    const etapas = funil.etapas.filter((e) => etapaDaOperacao(e.nome));
+    const vinculo = admin ? null : await this.vinculoDe(usuario).catch(() => null);
+    const recorte = admin ? ("todos" as const) : vinculo ? ("proprios" as const) : ("sem_vinculo" as const);
+    let cards: NegocioCrm[] | null = null;
+    if (recorte !== "sem_vinculo") cards = await this.cardsDoFunil(funil, 3_000).then((r) => r.lista).catch(() => null);
+    const meu = (n: NegocioCrm) => { const dono = n.ownerId ?? n.owner?.id ?? null; return admin || !dono || dono === vinculo?.crm_usuario_id; };
+    return {
+      funil: funil.nome,
+      recorte,
+      contagem: cards !== null,
+      etapas: etapas.map((e) => ({ nome: e.nome, cards: cards ? cards.filter((n) => n.stageId === e.id && meu(n)).length : null })),
+    };
   }
 
   /** Primeira leitura ao subir o servidor, para a primeira consulta não esperar. */

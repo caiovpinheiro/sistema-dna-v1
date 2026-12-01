@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AppError } from "../../lib/errors.js";
 import type { ContextoFerramenta } from "../registro.js";
-import { podeVer, type ConversaCrm, type MensagemCrm, type NegocioCrm } from "../../crm-atendimento/servico.js";
+import { etapaAutomatica, etapaDaOperacao, podeVer, type ConversaCrm, type MensagemCrm, type NegocioCrm } from "../../crm-atendimento/servico.js";
 import { AVISO_TEXTO_LIVRE, limpar, redigirPii, saidaAviso } from "./comum.js";
 import { definir } from "./tipos.js";
 
@@ -252,7 +252,7 @@ export const crmFunil = definir({
   saida: z.object({
     funis: z.array(z.object({
       nome: z.string(), numero: z.number().int().nullable(), total_abertos: z.number().int().nullable(),
-      etapas: z.array(z.object({ nome: z.string(), abertos: z.number().int().nullable() }).strict()),
+      etapas: z.array(z.object({ nome: z.string(), abertos: z.number().int().nullable(), automatica: z.boolean() }).strict()),
     }).strict()),
     aviso: saidaAviso,
   }).strict(),
@@ -261,7 +261,7 @@ export const crmFunil = definir({
     if (!entrada.funil) {
       const servico = ctx.servicos.crmAtendimento!;
       const funis = await servico.funis();
-      return { dados: { funis: funis.map((f) => ({ nome: f.nome, numero: f.numero, total_abertos: null, etapas: f.etapas.map((e) => ({ nome: e.nome, abertos: null })) })), aviso: "Informe `funil` para ver a quantidade por etapa." } };
+      return { dados: { funis: funis.map((f) => ({ nome: f.nome, numero: f.numero, total_abertos: null, etapas: f.etapas.map((e) => ({ nome: e.nome, abertos: null, automatica: etapaAutomatica(e.nome) })) })), aviso: "Informe `funil` para ver a quantidade por etapa." } };
     }
     const { servico, funil } = await acharFunil(ctx, entrada.funil);
     const etapas = funil.etapas.filter((e) => !FINAIS.has(normal(e.nome)));
@@ -270,9 +270,10 @@ export const crmFunil = definir({
       dados: {
         funis: [{
           nome: funil.nome, numero: funil.numero, total_abertos: contagens.reduce((a, b) => a + b, 0),
-          etapas: etapas.map((e, i) => ({ nome: e.nome, abertos: contagens[i] })),
+          etapas: etapas.map((e, i) => ({ nome: e.nome, abertos: contagens[i], automatica: etapaAutomatica(e.nome) })),
         }],
-        aviso: "Volume = negócios abertos por etapa (estoque da fila), não necessariamente sem resposta. Ganho e Perdido ficam de fora.",
+        aviso: "Volume = negócios abertos por etapa (estoque da fila), não necessariamente sem resposta. Ganho e Perdido ficam de fora. " +
+          "Etapas com automatica=true são só de automação (CRM + agente de IA: captação, resumo do currículo, cruzamento com vagas; Ativações = criação de leads e disparos): ninguém da operação atende nelas.",
       },
     };
   },
@@ -314,7 +315,7 @@ export const crmSemResposta = definir({
     "Lista os cards do funil do CRM Bwipo cujo candidato mandou a ÚLTIMA mensagem (está esperando resposta da equipe), nas etapas pedidas, " +
     "do que espera há MAIS tempo para o mais recente, com etapa, há quanto tempo espera, dono do card, trecho da última mensagem e o LINK do card no Bwipo. " +
     "Use para 'leads sem resposta', 'quem está esperando', 'mais antigos sem retorno'. `depois_da_etapa` = só as etapas posteriores a ela " +
-    "(ex.: 'Atendimento Candidatura'); ou `etapas` com os nomes. Atenção: a etapa 'Candidatura aguardando resposta' significa que a EQUIPE já respondeu " +
+    "(ex.: 'Atendimento Candidatura'); ou `etapas` com os nomes. Sem `etapas`, considera só as etapas em que a operação atende (as de automação ficam de fora). Atenção: a etapa 'Candidatura aguardando resposta' significa que a EQUIPE já respondeu " +
     "e espera o candidato; um card ali aparece aqui só se o candidato voltou a escrever. Mostre o link de cada um e ofereça ler a conversa e sugerir a " +
     "resposta (crm_conversa_candidato com negocio = o número). Colaborador vê os próprios cards e os sem dono; administrador vê todos.",
   modulo: "crm", paginas: [], consumo: "servico_externo", limitePorHora: 30,
@@ -345,11 +346,15 @@ export const crmSemResposta = definir({
     if (entrada.etapas?.length) {
       const pedidas = entrada.etapas.map(normal);
       etapas = etapas.filter((e) => pedidas.some((p) => normal(e.nome) === p || normal(e.nome).includes(p)));
-    } else if (entrada.depois_da_etapa) {
-      const alvo = normal(entrada.depois_da_etapa);
-      const base = funil.etapas.find((e) => normal(e.nome) === alvo) ?? funil.etapas.find((e) => normal(e.nome).includes(alvo));
-      if (!base) throw new AppError(404, "ETAPA_NAO_ENCONTRADA", `Etapa "${entrada.depois_da_etapa}" não encontrada. Etapas: ${funil.etapas.map((e) => e.nome).join(" > ")}.`);
-      etapas = etapas.filter((e) => e.posicao > base.posicao);
+    } else {
+      // Sem etapas pelo nome: só as da operação (as automáticas ninguém atende).
+      etapas = etapas.filter((e) => etapaDaOperacao(e.nome));
+      if (entrada.depois_da_etapa) {
+        const alvo = normal(entrada.depois_da_etapa);
+        const base = funil.etapas.find((e) => normal(e.nome) === alvo) ?? funil.etapas.find((e) => normal(e.nome).includes(alvo));
+        if (!base) throw new AppError(404, "ETAPA_NAO_ENCONTRADA", `Etapa "${entrada.depois_da_etapa}" não encontrada. Etapas: ${funil.etapas.map((e) => e.nome).join(" > ")}.`);
+        etapas = etapas.filter((e) => e.posicao > base.posicao);
+      }
     }
     if (!etapas.length) throw new AppError(404, "ETAPA_NAO_ENCONTRADA", `Nenhuma etapa encontrada. Etapas: ${funil.etapas.map((e) => e.nome).join(" > ")}.`);
 
@@ -451,7 +456,7 @@ export const crmDesempenho = definir({
       alvo = [{ id: atendenteId, nome: atendenteNome ?? "Você" }];
     } else {
       const nomes = new Map<string, string>();
-      for (const n of cards.lista) { const d = donoDe(n); if (d) nomes.set(d, n.owner?.name ?? nomes.get(d) ?? "?"); }
+      for (const n of cards.lista) { const d = donoDe(n); if (d && etapaDaOperacao((n.stageId && nomeEtapa.get(n.stageId)) || "")) nomes.set(d, n.owner?.name ?? nomes.get(d) ?? "?"); }
       alvo = [...nomes].map(([id, nome]) => ({ id, nome }));
       if (entrada.atendente) {
         const p = normal(entrada.atendente);
@@ -463,7 +468,7 @@ export const crmDesempenho = definir({
 
     const esperas: Array<{ n: NegocioCrm; c: ConversaCrm; h: number; etapa: string; dono: string }> = [];
     const linhas = alvo.map((a) => {
-      const meus = cards.lista.filter((n) => donoDe(n) === a.id);
+      const meus = cards.lista.filter((n) => donoDe(n) === a.id && etapaDaOperacao((n.stageId && nomeEtapa.get(n.stageId)) || ""));
       const porEtapa = new Map<string, number>();
       let aguardando = 0, mais24 = 0, semConversa = 0, interacao = 0, novos = 0;
       let maisAntiga: number | null = null;
@@ -501,7 +506,7 @@ export const crmDesempenho = definir({
           id_conversa: c.id, ultima_mensagem: trecho(c.lastInboundPreview?.content ?? c.lastMessagePreview?.content, 160),
         })),
         atualizado_em: cards.atualizadoEm,
-        aviso: AVISO_CRM + " Conta os cards ABERTOS no funil de que o consultor é dono (Ganho e Perdido ficam de fora). " +
+        aviso: AVISO_CRM + " Conta os cards ABERTOS no funil de que o consultor é dono, só nas etapas em que a operação atende (automação, Ganho e Perdido ficam de fora). " +
           "'Aguardando resposta' = a última mensagem da conversa mais recente do contato foi do candidato. 'Com interação' = card ou conversa com " +
           "movimento no período. O CRM não informa quando um card mudou de etapa, então não há contagem de cards movidos.",
       },
