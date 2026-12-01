@@ -51,6 +51,25 @@ const saidaConversa = z.object({
   nao_lidas: z.number().int(), ultima_mensagem_em: z.string().nullable(), aguardando_resposta: z.boolean(), ultima_mensagem: z.string().nullable(),
 }).strict();
 
+const saidaMensagem = z.object({
+  quando: z.string().nullable(), autor: z.enum(["candidato", "atendente", "automacao", "nota_interna", "sistema"]),
+  nome: z.string().nullable(), tipo: z.string().nullable(), texto: z.string().nullable(),
+}).strict();
+
+function mapearMensagens(lista: MensagemCrm[] | undefined) {
+  return (lista ?? [])
+    .filter((m) => (m.content ?? "").trim() || m.messageType === "document")
+    .map((m) => {
+      const autor = autorDe(m);
+      return {
+        quando: dataHora(m.createdAt), autor,
+        nome: autor === "atendente" ? limpar(m.senderName, 80) : null,
+        tipo: limpar(m.messageType, 30),
+        texto: trecho(m.content, 1500) ?? (m.messageType === "document" ? "[documento enviado]" : null),
+      };
+    });
+}
+
 function autorDe(m: MensagemCrm): "candidato" | "atendente" | "automacao" | "nota_interna" | "sistema" {
   if (m.messageType === "note") return "nota_interna";
   if (m.authorType === "system" || String(m.messageType ?? "").startsWith("event:")) return "sistema";
@@ -116,7 +135,10 @@ export const crmConversaCandidato = definir({
     "em ordem cronológica, com quem falou (candidato, atendente, automação, nota interna) e se a janela de resposta do WhatsApp está aberta. " +
     "Use para 'me ajude a responder um candidato': leia a conversa, consulte a base de conhecimento (buscar_conhecimento) e sugira a resposta. " +
     "Informe `negocio` quando o usuário colar um link do Bwipo (ex.: https://dnawork.bwipo.com/pipeline?...&deal=86915) ou disser o número do negócio; " +
-    "senão, `busca` (nome ou telefone). Se houver mais de uma conversa, repita com o `id_conversa` escolhido.",
+    "senão, `busca` (nome ou telefone). Com mais de uma conversa do mesmo contato, lê SEMPRE a mais recente (a que deve ter continuidade) " +
+    "e traz também as últimas mensagens da conversa anterior como contexto; as demais ficam em `opcoes` (repita com `id_conversa` só se o usuário pedir outra). " +
+    "Para dar continuidade: identifique em que ponto do processo o candidato está, responda à ÚLTIMA mensagem recebida ou enviada " +
+    "e diga quais são os próximos passos até a entrevista, conforme a base de conhecimento.",
   modulo: "crm", paginas: [], consumo: "servico_externo", limitePorHora: 120,
   finalidade: "Ler a conversa de um atendimento próprio para sugerir a resposta.",
   entrada: z.object({
@@ -130,10 +152,8 @@ export const crmConversaCandidato = definir({
     negocio: z.object({ numero: z.number().int(), titulo: z.string().nullable(), etapa: z.string().nullable(), funil: z.string().nullable(), contato: z.string().nullable() }).strict().nullable(),
     conversa: saidaConversa.nullable(),
     opcoes: z.array(saidaConversa),
-    mensagens: z.array(z.object({
-      quando: z.string().nullable(), autor: z.enum(["candidato", "atendente", "automacao", "nota_interna", "sistema"]),
-      nome: z.string().nullable(), tipo: z.string().nullable(), texto: z.string().nullable(),
-    }).strict()),
+    mensagens: z.array(saidaMensagem),
+    conversa_anterior: z.object({ conversa: saidaConversa, mensagens: z.array(saidaMensagem) }).strict().nullable().optional(),
     mais_antigas_omitidas: z.boolean(),
     pode_responder: z.boolean().nullable(),
     janela_whatsapp_ate: z.string().nullable(),
@@ -161,33 +181,29 @@ export const crmConversaCandidato = definir({
     }
     const itens = [...encontrados].sort((a, b) => String(b.lastMessageAt ?? "").localeCompare(String(a.lastMessageAt ?? "")));
     // Pelo negócio, a conversa mais recente do contato é lida e as demais ficam como opções.
-    const escolhida = entrada.id_conversa ? itens.find((c) => c.id === entrada.id_conversa) : itens.length === 1 || (negocio && itens.length) ? itens[0] : undefined;
+    const escolhida = entrada.id_conversa ? itens.find((c) => c.id === entrada.id_conversa) : itens[0];
     const negocioSaida = negocio && itens.length ? { numero: negocio.numero, titulo: limpar(negocio.titulo, 120), etapa: limpar(negocio.etapa, 80), funil: limpar(negocio.funil, 80), contato: limpar(negocio.contato, 120) } : null;
     if (!escolhida) {
       return {
         dados: {
           encontrada: false, conversa: null, opcoes: itens.map(conversaResumo), ...vazio,
           aviso: itens.length
-            ? "Mais de uma conversa (ou o id informado não está entre os seus atendimentos). Escolha uma das opções e repita com id_conversa."
+            ? "O id informado não está entre os seus atendimentos. Escolha uma das opções e repita com id_conversa."
             : negocio ? `O negócio #${negocio.numero} não tem conversa atribuída a você no CRM.` : "Nenhuma conversa sua no CRM com esse nome ou telefone.",
         },
       };
     }
-    const r = await servico.mensagens(escolhida.id, entrada.limite_mensagens);
-    const mensagens = (r.messages ?? [])
-      .filter((m) => (m.content ?? "").trim() || m.messageType === "document")
-      .map((m) => {
-        const autor = autorDe(m);
-        return {
-          quando: dataHora(m.createdAt), autor,
-          nome: autor === "atendente" ? limpar(m.senderName, 80) : null,
-          tipo: limpar(m.messageType, 30),
-          texto: trecho(m.content, 1500) ?? (m.messageType === "document" ? "[documento enviado]" : null),
-        };
-      });
+    const anterior = itens.find((c) => c.id !== escolhida.id);
+    const [r, rAnterior] = await Promise.all([
+      servico.mensagens(escolhida.id, entrada.limite_mensagens),
+      anterior ? servico.mensagens(anterior.id, 15).catch(() => null) : Promise.resolve(null),
+    ]);
+    const mensagens = mapearMensagens(r.messages);
+    const mensagensAnterior = rAnterior ? mapearMensagens(rAnterior.messages) : [];
     return {
       dados: {
         encontrada: true, negocio: negocioSaida, conversa: conversaResumo(escolhida), opcoes: itens.filter((c) => c.id !== escolhida.id).map(conversaResumo), mensagens,
+        conversa_anterior: anterior && mensagensAnterior.length ? { conversa: conversaResumo(anterior), mensagens: mensagensAnterior } : null,
         mais_antigas_omitidas: Boolean(r.hasMore),
         pode_responder: typeof r.canReply === "boolean" ? r.canReply : null,
         janela_whatsapp_ate: r.session?.active ? dataHora(r.session.expiresAt) : null,

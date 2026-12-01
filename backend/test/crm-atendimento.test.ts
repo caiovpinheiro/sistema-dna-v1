@@ -22,6 +22,7 @@ const FILA_IA = Array.from({ length: 300 }, (_, i) => conversa(`conv-fila-${i}`,
 const CONVERSAS = [
   ...FILA_IA,
   conversa("conv-maria", EDU, "Maria Souza", { lastInboundAt: "2026-11-29T08:00:00.000Z" }),
+  conversa("conv-maria-antiga", EDU, "Maria Souza", { status: "RESOLVED", lastMessageAt: "2026-11-20T10:00:00.000Z", lastMessageDirection: "out", closedAt: new Date(Date.now() - 10 * 86_400_000).toISOString(), contact: { id: "ct-conv-maria", name: "Maria Souza", phone: "5511988887777" } }),
   conversa("conv-joao", EDU, "João Lima", { status: "RESOLVED", lastMessageDirection: "out", closedAt: new Date().toISOString() }),
   conversa("conv-paula", DIO, "Paula Rocha", { lastInboundAt: "2026-11-27T08:00:00.000Z" }),
   conversa("conv-ket", KET, "Carlos Dias"),
@@ -144,13 +145,13 @@ test("vínculo automático pelo nome e recorte: cada atendente só vê as própr
   assert.match(abertas.dados.conversas[0].ultima_mensagem, /\[telefone removido\]/);
   assert.ok(!abertas.corpo.includes("98888-7777") && !abertas.corpo.includes("5511988887777"), "telefone nunca sai");
   const todas = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
-  assert.deepEqual(todas.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza"]);
+  assert.deepEqual(todas.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza", "Maria Souza"]);
 
   // Mesmo se um dia o CRM passar a respeitar o filtro, o resultado é o mesmo.
   filtroFunciona = true;
   const defesa = await chamar(tEdu, "crm_meus_atendimentos", { status: "todas" });
   filtroFunciona = false;
-  assert.deepEqual(defesa.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza"]);
+  assert.deepEqual(defesa.dados.conversas.map((c: any) => c.contato).sort(), ["João Lima", "Maria Souza", "Maria Souza"]);
 });
 
 test("conversa do candidato: cronológica, autores corretos, dados mascarados; conversa de outro atendente nunca é lida", async () => {
@@ -163,6 +164,11 @@ test("conversa do candidato: cronológica, autores corretos, dados mascarados; c
   assert.ok(!r.corpo.includes("maria@exemplo.com"));
   assert.equal(r.dados.pode_responder, true);
   assert.equal(r.dados.janela_whatsapp_ate, "2026-12-01T09:03:00.000Z");
+  // Duas conversas da Maria: continua a MAIS RECENTE, sem perguntar, e traz a anterior como contexto.
+  assert.equal(r.dados.conversa.id_conversa, "conv-maria");
+  assert.equal(r.dados.conversa_anterior.conversa.id_conversa, "conv-maria-antiga");
+  assert.ok(r.dados.conversa_anterior.mensagens.length > 0);
+  assert.deepEqual(r.dados.opcoes.map((o: any) => o.id_conversa), ["conv-maria-antiga"]);
 
   // Paula é atendida pelo Diogo: o Eduardo não acha, nem informando o id da conversa.
   const alheia = await chamar(tEdu, "crm_conversa_candidato", { busca: "paula" });
