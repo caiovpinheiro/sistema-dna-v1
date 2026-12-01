@@ -1,6 +1,6 @@
 # Termo aditivo de estágio — desenho
 
-> Status: rascunho para aprovação · Tamanho: projeto · Pedido: Ketolyn (equipe DNA), aprovado por Caio em 2026-12-01
+> Status: aguardando aprovação · Tamanho: projeto · Pedido: Ketolyn (equipe DNA), aprovado por Caio em 2026-12-01
 
 ## Intenção e por quê
 
@@ -119,6 +119,18 @@ Permissão: página nova `termos-aditivo` ("Termos aditivos", grupo "Termos e do
 
 - Unidade: valores anteriores por tipo (TCE, vaga, último aditivo assinado), validações (novo término > anterior, bolsa > 0), aviso de 2 anos, numeração, PDF (1 página, contém o novo valor, cabe na célula).
 - Integração (Postgres embutido, `test/escopo.test.ts` ou arquivo novo): gerar, editar só gerado, excluir, 422 para não-estágio/encerrada, webhook por token muda só o aditivo e **não muda TCE** com o mesmo token inexistente, permissão `termos-aditivo`.
+
+## Decisões após a revisão de construção (escolhas minhas, marcadas para conferência)
+
+- **Responsável legal assina** quando o TCE de origem o tinha como signatário (mesma regra de `signatariosDe` do TCE: e-mail diferente do estagiário). Fica uma quinta caixa de assinatura no PDF; o bloco "Quem assina" mostra a parte "Responsável legal".
+- **Agente:** vem de `dna_work.agente_integracao` como na rescisão; sem e-mail, aparece no PDF ("DNA Work") e não vai para a ZapSign.
+- **TCE de origem:** o mais recente da contratação que não está `recusado` nem `cancelado`, preferindo o `assinado`. Não é preciso TCE assinado para gerar o aditivo. Sem TCE no sistema novo (contratação do sistema antigo): referência "Contratação iniciada em dd/mm/aaaa" e valores anteriores dos cadastros; supervisor anterior em branco, editável.
+- **Numeração:** conta os aditivos do sistema antigo da mesma contratação (`contratos_gerados`/`contratos_diversos` com nome começando por "Aditivo"/"Termo aditivo", quando as tabelas existem) mais os da tabela nova; `numero` = esse total + 1. O valor anterior não lê textos antigos.
+- **Carga horária:** semanal de 1 a 30 horas (limite da Lei 11.788 para ensino médio/superior); a carga diária não entra na tabela do modelo e fica só na jornada (texto).
+- **Prorrogação além de 2 anos:** **bloqueia** (422 `ESTAGIO_MAIS_DE_2_ANOS`), igual ao TCE no servidor e na tela. A exceção de pessoa com deficiência continua fora, como no TCE.
+- **PDF:** a largura das colunas vira parâmetro (Valor anterior ≈ 158 pt, Novo valor 146 pt); o widget `data_termo_aditivo` não é copiado (ou é removido) e o "São" sobrando é coberto, como `cobrirTextoDoModelo`. As células que o modelo traz com "___/___/______" ou "R$ ____" são cobertas de branco só na linha do tipo, antes de escrever.
+- **ZapSign:** segue a rescisão (`folder_path`, `user_token`), não o TCE.
+- **Pendências:** aditivo não assinado não entra no aviso de "contrato faltante" da rescisão na v1.
 
 ## Deixado para quem implementa
 
