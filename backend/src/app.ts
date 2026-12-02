@@ -25,6 +25,7 @@ import { DashboardService } from "./services/dashboard.service.js";
 import { MetricasService } from "./services/metricas.service.js";
 import { EmpresaService } from "./services/empresa.service.js";
 import { AsaasService } from "./services/asaas.service.js";
+import { LegadoService } from "./services/legado.service.js";
 import { ReguaService } from "./services/regua.service.js";
 import { TceService } from "./services/tce.service.js";
 import { TermoService } from "./services/termo.service.js";
@@ -191,7 +192,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   app.addHook("onRequest", async (request) => {
     const path = request.url.split("?")[0];
     if (request.method === "OPTIONS") return;
-    if (path === "/health" || path === "/api/v1/auth/login" || path === "/api/v1/zapsign/webhook" || path === "/api/v1/asaas/webhook" || path === "/api/v1/webhooks/lead-criado" || path === "/api/v1/webhooks/ganho" || path === "/api/v1/servico/ping" || path === "/api/v1/servico/empresas" || path === "/api/v1/servico/processos" || path === "/api/v1/servico/candidatos" || path === "/api/v1/servico/vagas" || path.startsWith("/docs")) return;
+    if (path === "/health" || path === "/api/v1/auth/login" || path === "/api/v1/zapsign/webhook" || path === "/api/v1/asaas/webhook" || path === "/api/v1/webhooks/lead-criado" || path === "/api/v1/webhooks/ganho" || path === "/api/v1/servico/ping" || path === "/api/v1/servico/empresas" || path === "/api/v1/servico/processos" || path === "/api/v1/servico/candidatos" || path === "/api/v1/servico/vagas" || path === "/api/v1/servico/faturamento/aprovar" || path.startsWith("/docs")) return;
     if (path.startsWith("/api/")) await app.authenticate(request);
     if (!path.startsWith("/api/v1/") || path.startsWith("/api/v1/auth/")) return;
     const sessao = await services.acesso.daSessao(request.user.sub, request.user.email);
@@ -357,6 +358,27 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
     try {
       const data = await services.cadastro.criarVaga(corpo.data, quem, "Abertura de vaga Portal empresa");
       return reply.code(201).send({ success: true, data, meta: {} });
+    } catch (error) {
+      if (error instanceof AppError) {
+        return reply.code(error.statusCode).send({ success: false, error: { code: error.code, message: error.message, details: error.details } });
+      }
+      throw error;
+    }
+  });
+  /** Portal das empresas: a empresa conferiu o relatório "Em conferência" e aprovou. Gera o boleto (e a nota) na hora. */
+  app.post("/api/v1/servico/faturamento/aprovar", async (request, reply) => {
+    if (!tokenDoServico(request.headers["x-service-token"], context.config.SERVICE_TOKEN)) {
+      return reply.code(401).send({ success: false, error: { code: "SERVICO_NEGADO", message: "Serviço não autorizado." } });
+    }
+    const corpo = (request.body ?? {}) as { idConferencia?: unknown; usuario?: unknown };
+    const idConferencia = String(corpo.idConferencia ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(idConferencia)) {
+      return reply.code(422).send({ success: false, error: { code: "VALIDACAO", message: "Relatório inválido." } });
+    }
+    const quem = `Portal empresa: ${String(corpo.usuario ?? "").slice(0, 100) || "sem usuário"}`;
+    try {
+      const data = await new LegadoService(context.db).aprovarConferencia(context.config, idConferencia, quem, (input) => services.asaas.boletoDoFaturamento(input));
+      return reply.send({ success: true, data, meta: {} });
     } catch (error) {
       if (error instanceof AppError) {
         return reply.code(error.statusCode).send({ success: false, error: { code: error.code, message: error.message, details: error.details } });

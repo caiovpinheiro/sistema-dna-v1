@@ -7,6 +7,8 @@ import { enviarEmailMailjet } from "../lib/mailjet.js";
 import { AppError } from "../lib/errors.js";
 import { notasSugeridas } from "../lib/nota-fiscal.js";
 import { classifyRegime, primeiroEmail } from "../lib/normalize.js";
+import { randomUUID } from "node:crypto";
+import { buscarConferencia, concluirConferencia, conferenciaAguardando, marcarAprovacao, registrarConferencia, temContestacaoAberta } from "../lib/conferencia.js";
 
 type Pagina = { page: number; pageSize: number };
 
@@ -155,7 +157,7 @@ export function emailDoRelatorio(input: {
   const competencia = `${textoHtml(input.mes)}/${textoHtml(input.ano)}`;
   const abertura = input.boleto
     ? `<p>Segue o relatório de faturamento de ${competencia} e o boleto para pagamento.</p>`
-    : `<p>Segue o relatório de faturamento de ${competencia} para conferência. O boleto será enviado em seguida. Se algo não estiver correto, responda este e-mail.</p>`;
+    : `<p>Segue o relatório de faturamento de ${competencia} para conferência. Ele também está no portal da empresa, em Faturas, como "Em conferência": se algo não estiver correto, conteste por lá ou responda este e-mail. O boleto será enviado depois da conferência.</p>`;
   const rodape = input.boleto
     ? `<p><strong>Total: R$ ${input.total.toFixed(2).replace(".", ",")}</strong><br>Vencimento: ${input.boleto.vencimento.split("-").reverse().join("/")}</p>
           <p><a href="${textoHtml(input.boleto.url ?? "")}">Abrir boleto</a></p>`
@@ -266,6 +268,25 @@ export class LegadoService {
       WHERE ano::text = $1 AND ltrim(mes::text, '0') = ltrim($2, '0') AND id_empresa::text = ANY($3::text[])
       GROUP BY id_empresa
     `, [ano, mes, ids, `${TEXTO_SO_RELATORIO}%`]) : [];
+    // Boleto do mês no Asaas (pago vem pelo webhook) e o relatório em conferência no portal (aprovado pela empresa?).
+    const cobrancas = ids.length ? await many<{ id_empresa: string; situacao: string; data_pagamento: string | null; vencimento: string | null; url_pagamento: string | null }>(this.db, `
+      SELECT DISTINCT ON (id_empresa) id_empresa::text AS id_empresa, situacao, data_pagamento::text AS data_pagamento,
+             vencimento::text AS vencimento, url_pagamento
+      FROM dna_work.cobranca_asaas
+      WHERE id_empresa::text = ANY($1::text[])
+        AND descricao ~ '^Faturamento [0-9]+/[0-9]{4}([^0-9]|$)'
+        AND ltrim(substring(descricao from '^Faturamento ([0-9]+)/'), '0') = ltrim($2, '0')
+        AND substring(descricao from '^Faturamento [0-9]+/([0-9]{4})') = $3
+      ORDER BY id_empresa, (situacao = 'cancelada'), vencimento DESC
+    `, [ids, mes, ano]).catch(() => []) : [];
+    const conferencias = ids.length ? await many<{ id_empresa: string; situacao: string; aprovado_em: string | null; aprovado_por: string | null }>(this.db, `
+      SELECT DISTINCT ON (id_empresa) id_empresa, situacao, aprovado_em::text AS aprovado_em, aprovado_por
+      FROM dna_work.faturamento_conferencia
+      WHERE id_empresa = ANY($1::text[]) AND mes = $2 AND ano = $3
+      ORDER BY id_empresa, consolidado
+    `, [ids, Number(mes), Number(ano)]).catch(() => []) : [];
+    const cobrancaPorEmpresa = new Map(cobrancas.map((item) => [item.id_empresa, item]));
+    const conferenciaPorEmpresa = new Map(conferencias.map((item) => [item.id_empresa, item]));
     const faturaPorEmpresa = new Map(faturas.map((item) => [item.id_empresa, item]));
     const envioPorEmpresa = new Map(envios.map((item) => [item.id_empresa, item]));
     // Relatório salvo sem enviar vale na frente do calculado (linhas e total).
@@ -290,6 +311,8 @@ export class LegadoService {
         status: statusFatura(fatura?.status_fatura ?? null),
         envio: envioPorEmpresa.get(item.id_empresa)?.relatorio ?? null,
         envio_boleto: envioPorEmpresa.get(item.id_empresa)?.boleto ?? null,
+        boleto: cobrancaPorEmpresa.get(item.id_empresa) ?? null,
+        conferencia: conferenciaPorEmpresa.get(item.id_empresa) ?? null,
       };
     });
     const matrizBase = matrizesFora.length ? await many<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null }>(this.db, `
@@ -493,7 +516,7 @@ export class LegadoService {
     ids: string[],
     mes: string,
     ano: string,
-    boleto: (input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; itens?: ItemRelatorio[] }) => Promise<{ url: string | null; vencimento: string }>,
+    boleto: (input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; itens?: ItemRelatorio[] }) => Promise<{ id?: string; url: string | null; vencimento: string }>,
     ajuste?: { idEmpresa: string; itens: Array<{ nome: string | null; cargo: string | null; modalidade: string | null; inicio?: string | null; situacao: string; valor: number; unidade?: string | null }> } | null,
     consolidado = false,
     modo: ModoEnvio = "boleto",
@@ -538,8 +561,14 @@ export class LegadoService {
         pulados.push(relatorio.empresa || id);
         continue;
       }
+      // Relatório em conferência no portal: com contestação sem resposta, o boleto espera.
+      const conferencia = modo === "boleto" ? await conferenciaAguardando(this.db, id, mes, ano, consolidado) : null;
+      if (conferencia && await temContestacaoAberta(this.db, conferencia)) {
+        falhas.push({ empresa: relatorio.empresa, motivo: "A empresa contestou o relatório pelo portal: responda a contestação antes de gerar o boleto." });
+        continue;
+      }
       try {
-        let cobranca: { url: string | null; vencimento: string } | null = null;
+        let cobranca: { id?: string; url: string | null; vencimento: string } | null = null;
         if (modo === "boleto") {
           cobranca = await boleto({ idEmpresa: id, valor: relatorio.total, vencimento: vencimentoDia10(ano, mes), descricao, itens: relatorio.itens });
           if (!cobranca.url) {
@@ -547,6 +576,7 @@ export class LegadoService {
             continue;
           }
           boletos.push(relatorio.empresa || id);
+          if (conferencia && cobranca.id) await concluirConferencia(this.db, conferencia, cobranca.id);
         }
         if (!mailjetPronto) {
           falhas.push({ empresa: relatorio.empresa, motivo: `${cobranca ? "Boleto gerado. " : ""}Falta MAILJET_API_KEY e MAILJET_SECRET_KEY no servidor para enviar o e-mail.` });
@@ -570,12 +600,45 @@ export class LegadoService {
           SELECT coalesce(max(id), 0) + 1, $1, $2, $3, $4, $5
           FROM dna_work.cobranca_email
         `, [id, ano, mes, data, cobranca ? `Relatório e boleto ${mes}/${ano}` : `${TEXTO_SO_RELATORIO} ${mes}/${ano}`]);
+        // Só o relatório: fica no portal da empresa como fatura "Em conferência", com as linhas enviadas.
+        if (!cobranca) await registrarConferencia(this.db, { id: randomUUID(), idEmpresa: id, mes, ano, consolidado, itens: relatorio.itens, valor: relatorio.total });
         enviados.push(relatorio.empresa || id);
       } catch (error) {
         falhas.push({ empresa: relatorio.empresa, motivo: error instanceof Error ? error.message : "Não foi possível enviar." });
       }
     }
     return { enviados: enviados.length, boletos: boletos.length, pulados: pulados.length, empresas: enviados, falhas };
+  }
+
+  /**
+   * A empresa aprovou pelo portal o relatório em conferência: gera na hora o boleto (que emite a nota) com exatamente
+   * as linhas que ela conferiu e manda o e-mail do boleto, igual ao "Gerar boleto e nota" do Faturamento.
+   */
+  async aprovarConferencia(
+    config: AppConfig,
+    idConferencia: string,
+    usuario: string,
+    boleto: Parameters<LegadoService["enviarRelatorios"]>[4],
+  ) {
+    const conferencia = await buscarConferencia(this.db, idConferencia);
+    if (!conferencia) throw new AppError(404, "CONFERENCIA_NAO_ENCONTRADA", "Relatório não encontrado.");
+    if (conferencia.situacao !== "aguardando") throw new AppError(409, "BOLETO_JA_GERADO", "O boleto deste relatório já foi gerado.");
+    if (await temContestacaoAberta(this.db, idConferencia)) {
+      throw new AppError(409, "CONTESTACAO_ABERTA", "Há uma contestação deste relatório esperando resposta da DNA Work. O boleto sai depois da resposta.");
+    }
+    const mes = String(conferencia.mes);
+    const ano = String(conferencia.ano);
+    let gerado: { id?: string; url: string | null; vencimento: string } | null = null;
+    const resposta = await this.enviarRelatorios(config, [conferencia.id_empresa], mes, ano, async (input) => {
+      gerado = await boleto(input);
+      return gerado;
+    }, { idEmpresa: conferencia.id_empresa, itens: conferencia.itens }, conferencia.consolidado, "boleto");
+    const cobranca = gerado as { id?: string; url: string | null; vencimento: string } | null;
+    if (!cobranca?.url) {
+      throw new AppError(422, "BOLETO_NAO_GERADO", resposta.falhas[0]?.motivo ?? (resposta.pulados ? "O boleto deste mês já foi enviado." : "Não foi possível gerar o boleto."));
+    }
+    await marcarAprovacao(this.db, idConferencia, usuario);
+    return { url: cobranca.url, vencimento: cobranca.vencimento, valor: conferencia.valor, emailEnviado: resposta.enviados > 0 };
   }
 
   /** Há envio que impede este? `relatorio`: qualquer envio no mês. `boleto`: um envio que não foi só o relatório. */

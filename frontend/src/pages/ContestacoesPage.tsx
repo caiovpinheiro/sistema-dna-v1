@@ -60,13 +60,13 @@ export function ContestacoesPage() {
     queryFn: () => api<Contestacao[]>(`/api/v1/contestacoes${filtro ? `?situacao=${filtro}` : ""}`),
   });
   const atualizar = useMutation({
-    mutationFn: (input: { id: string; situacao: Contestacao["situacao"]; resposta?: string; linhas?: Array<{ posicao: number; valor: number }> }) => api<{ ajuste: { valor: number; valorAnterior: number; avisos: string[] } | null }>(`/api/v1/contestacoes/${input.id}`, {
+    mutationFn: (input: { id: string; situacao: Contestacao["situacao"]; resposta?: string; linhas?: Array<{ posicao: number; valor: number }> }) => api<{ ajuste: { valor: number; valorAnterior: number; vencimento?: string; avisos: string[] } | null }>(`/api/v1/contestacoes/${input.id}`, {
       method: "PATCH",
       body: JSON.stringify({ situacao: input.situacao, resposta: input.resposta, linhas: input.linhas }),
     }),
     onSuccess: async (resultado) => {
       const ajuste = resultado.data?.ajuste;
-      setAvisos(ajuste ? [`Boleto ajustado de ${money(ajuste.valorAnterior)} para ${money(ajuste.valor)}.`, ...ajuste.avisos] : []);
+      setAvisos(ajuste ? [ajuste.vencimento ? `Boleto ajustado de ${money(ajuste.valorAnterior)} para ${money(ajuste.valor)}.` : `Relatório ajustado de ${money(ajuste.valorAnterior)} para ${money(ajuste.valor)}.`, ...ajuste.avisos] : []);
       setRespondendo(null);
       setResposta("");
       setErro("");
@@ -86,7 +86,9 @@ export function ContestacoesPage() {
     const valor = Number(limpo.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(limpo) ? limpo.replace(/\./g, "").replace(",", ".") : limpo);
     return Number.isFinite(valor) && valor >= 0 ? Math.round(valor * 100) / 100 : null;
   };
-  const aceitandoComValores = respondendo?.situacao === "aceita" && respondendo.item.itens.length > 0 && respondendo.item.situacao_fatura === "aberta";
+  // "conferencia": relatório enviado sem boleto; aceitar muda o relatório do mês (o boleto sai depois, já com o valor novo).
+  const emConferencia = respondendo?.item.situacao_fatura === "conferencia";
+  const aceitandoComValores = respondendo?.situacao === "aceita" && respondendo.item.itens.length > 0 && (respondendo.item.situacao_fatura === "aberta" || emConferencia);
   const novoTotal = aceitandoComValores && respondendo.item.valor_fatura != null
     ? respondendo.item.valor_fatura - respondendo.item.itens.reduce((soma, linha, i) => soma + linha.valor - (numero(valores[i]) ?? linha.valor), 0)
     : null;
@@ -120,7 +122,7 @@ export function ContestacoesPage() {
                     <Badge value={SITUACAO[item.situacao].tom}>{SITUACAO[item.situacao].texto}</Badge>
                   </div>
                   <p className="text-sm text-slate-500">
-                    {item.cnpj ? `${formatCnpj(item.cnpj)} · ` : ""}{item.fatura ?? "Fatura"}{item.valor_fatura != null ? ` · ${money(item.valor_fatura)}` : ""}{item.vencimento ? ` · vence ${dateBr(item.vencimento)}` : ""}{item.situacao_fatura ? ` · ${item.situacao_fatura}` : ""}
+                    {item.cnpj ? `${formatCnpj(item.cnpj)} · ` : ""}{item.fatura ?? "Fatura"}{item.valor_fatura != null ? ` · ${money(item.valor_fatura)}` : ""}{item.vencimento ? ` · vence ${dateBr(item.vencimento)}` : ""}{item.situacao_fatura ? ` · ${item.situacao_fatura === "conferencia" ? "sem boleto ainda" : item.situacao_fatura}` : ""}
                   </p>
                 </div>
                 <p className="text-xs text-slate-500">Aberta em {dataHora(item.criado_em)}</p>
@@ -199,12 +201,15 @@ export function ContestacoesPage() {
                 </div>
                 {novoTotal != null && respondendo.item.valor_fatura != null ? (
                   <p className="text-sm text-slate-600">
-                    {Math.abs(novoTotal - respondendo.item.valor_fatura) < 0.005 ? <>O boleto continua em <strong>{money(respondendo.item.valor_fatura)}</strong>.</>
+                    {emConferencia
+                      ? Math.abs(novoTotal - respondendo.item.valor_fatura) < 0.005 ? <>O relatório continua em <strong>{money(respondendo.item.valor_fatura)}</strong>.</>
+                        : <>O relatório do mês passa de <strong>{money(respondendo.item.valor_fatura)}</strong> para <strong>{money(novoTotal)}</strong>. O boleto ainda não existe: ele sai com o valor novo em "Gerar boleto e nota".</>
+                      : Math.abs(novoTotal - respondendo.item.valor_fatura) < 0.005 ? <>O boleto continua em <strong>{money(respondendo.item.valor_fatura)}</strong>.</>
                       : <>O boleto passa de <strong>{money(respondendo.item.valor_fatura)}</strong> para <strong>{money(novoTotal)}</strong> no Asaas (mesmo link) e a nota fiscal é refeita com o valor novo.</>}
                   </p>
                 ) : null}
               </div>
-            ) : respondendo.situacao === "aceita" && respondendo.item.situacao_fatura !== "aberta" ? (
+            ) : respondendo.situacao === "aceita" && respondendo.item.situacao_fatura !== "aberta" && !emConferencia ? (
               <Alerta tom="aviso">Esta fatura está {respondendo.item.situacao_fatura ?? "fechada"}: o boleto não pode mais mudar de valor. Aceitar só registra a resposta; combine o acerto com a empresa.</Alerta>
             ) : null}
             <Field label="Resposta para a empresa">

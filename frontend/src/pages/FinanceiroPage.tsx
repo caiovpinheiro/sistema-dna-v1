@@ -12,6 +12,29 @@ import { dateBr, formatCnpj, money, textoPlano } from "@/lib/format";
 import { BuscaInteligente } from "@/components/busca-inteligente";
 import { sugerirEmpresas } from "@/lib/sugestoes";
 
+type BoletoDoMes = { situacao: string; data_pagamento: string | null; vencimento: string | null; url_pagamento: string | null };
+type ConferenciaDoMes = { situacao: string; aprovado_em: string | null; aprovado_por: string | null };
+
+/** Coluna Boleto do Faturamento: situação do boleto do mês no Asaas (pago vem pelo webhook) e quem gerou. */
+function CelulaBoleto({ envio, boleto, conferencia }: { envio: string | null; boleto: BoletoDoMes | null; conferencia: ConferenciaDoMes | null }) {
+  const aprovado = conferencia?.aprovado_em ? <span className="block text-[11px] text-slate-500" title={conferencia.aprovado_por ?? undefined}>aprovado pela empresa em {dateBr(conferencia.aprovado_em.slice(0, 10))}</span> : null;
+  if (boleto && boleto.situacao !== "cancelada") {
+    const pago = boleto.situacao === "paga";
+    const selo = pago
+      ? <Badge value="ativa">Pago{boleto.data_pagamento ? ` em ${dateBr(boleto.data_pagamento)}` : ""}</Badge>
+      : <Badge value="pausada">Em aberto{boleto.vencimento ? ` · vence ${dateBr(boleto.vencimento)}` : ""}</Badge>;
+    return (
+      <>
+        {boleto.url_pagamento ? <a href={boleto.url_pagamento} target="_blank" rel="noreferrer" title="Abrir o boleto no Asaas">{selo}</a> : selo}
+        {aprovado}
+      </>
+    );
+  }
+  if (envio) return <>{dateBr(envio)}</>;
+  if (conferencia?.situacao === "aguardando") return <span className="text-slate-500">Em conferência no portal</span>;
+  return <span className="text-slate-400">Não gerado</span>;
+}
+
 const months = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
 const nomesMes = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 
@@ -309,7 +332,7 @@ export function GerarFaturamentoPage() {
   const result = useQuery({
     // "rodada" muda a cada Pesquisar: a mesma busca repetida também recarrega.
     queryKey: ["faturamento", busca, pagina, rodada],
-    queryFn: () => api<{ matriz: Array<{ razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null; status: string }>; itens: Array<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; tipo: string | null; datafechamento: string | null; itens: number; valor: number | null; status: string; envio: string | null; envio_boleto?: string | null; editado?: boolean }> }>(`/api/v1/faturamento?${new URLSearchParams({ ...busca, page: String(pagina), pageSize: String(TAMANHO) })}`),
+    queryFn: () => api<{ matriz: Array<{ razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null; status: string }>; itens: Array<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; tipo: string | null; datafechamento: string | null; itens: number; valor: number | null; status: string; envio: string | null; envio_boleto?: string | null; editado?: boolean; boleto?: BoletoDoMes | null; conferencia?: ConferenciaDoMes | null }> }>(`/api/v1/faturamento?${new URLSearchParams({ ...busca, page: String(pagina), pageSize: String(TAMANHO) })}`),
   });
   const [previa, setPrevia] = useState(false);
   /** `relatorio`: só o e-mail do relatório, para a empresa conferir. `boleto`: gera o boleto no Asaas (que emite a nota) e envia. */
@@ -510,7 +533,7 @@ export function GerarFaturamentoPage() {
                     </td>
                     <td><SeloStatus status={item.status} /></td>
                     <td className="whitespace-nowrap tabular-nums text-slate-600">{item.envio ? dateBr(item.envio) : <span className="text-slate-400">Não enviado</span>}</td>
-                    <td className="whitespace-nowrap tabular-nums text-slate-600">{item.envio_boleto ? dateBr(item.envio_boleto) : <span className="text-slate-400">Não gerado</span>}</td>
+                    <td className="whitespace-nowrap tabular-nums text-slate-600"><CelulaBoleto envio={item.envio_boleto ?? null} boleto={item.boleto ?? null} conferencia={item.conferencia ?? null} /></td>
                     <td className="w-px whitespace-nowrap text-right">
                       <button type="button" className="acao acao-cyan inline-flex items-center gap-1" onClick={() => setAberta(item.id_empresa)}><FileText size={13} /> Relatório</button>
                     </td>

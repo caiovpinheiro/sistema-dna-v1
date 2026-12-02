@@ -800,7 +800,12 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
         linhas: z.array(z.object({ posicao: z.number().int().min(0).max(1000), valor: z.number().nonnegative().max(1_000_000) })).max(400).optional(),
       }),
     },
-  }, async (request) => ok(await contestacoes.responder(request.params.id, request.body, request.user.email, (idCobranca, itens) => services.asaas.ajustarValor(idCobranca, itens))));
+  }, async (request) => ok(await contestacoes.responder(request.params.id, request.body, request.user.email, (idCobranca, itens) => services.asaas.ajustarValor(idCobranca, itens),
+    // Relatório ainda em conferência: as linhas aceitas ficam salvas como o relatório do mês (o boleto sai com elas).
+    async (conferencia, itens) => { await legado.salvarRelatorio(conferencia.idEmpresa, conferencia.mes, conferencia.ano, itens.map((item) => ({
+      nome: item.nome ?? null, cargo: item.cargo ?? null, modalidade: item.modalidade ?? null, inicio: item.inicio ?? null,
+      situacao: item.situacao ?? "Ativo", valor: Number(item.valor), ...(conferencia.consolidado ? { unidade: item.unidade ?? null } : {}),
+    })), conferencia.consolidado); })));
   // Nota fiscal automática: as notas de cada cobrança saem do relatório do mês (estágio e CLT), como na sugestão manual.
   services.asaas.usarSugestaoDeNotas(async (idEmpresa, descricao, valor) => {
     const competencia = competenciaDaDescricao(descricao);
