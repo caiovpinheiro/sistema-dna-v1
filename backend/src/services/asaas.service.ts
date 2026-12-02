@@ -509,9 +509,10 @@ export class AsaasService {
   }
 
   async receberWebhook(payload: Record<string, unknown>) {
-    const payment = payload.payment as { id?: string; status?: string; paymentDate?: string | null; netValue?: number; invoiceUrl?: string } | undefined;
+    const payment = payload.payment as { id?: string; status?: string; deleted?: boolean; paymentDate?: string | null; netValue?: number; invoiceUrl?: string } | undefined;
     if (!payment?.id) return { atualizado: false };
-    const status = String(payment.status ?? "");
+    // Cobrança excluída chega com status "PENDING" e deleted: true; sem isso o aviso reabria a cobrança cancelada.
+    const status = payload.event === "PAYMENT_DELETED" || payment.deleted ? "DELETED" : String(payment.status ?? "");
     const atualizado = await this.aplicarStatus(payment.id, status, payment.paymentDate ?? null, payment.netValue ?? null, payment.invoiceUrl ?? null);
     return { atualizado };
   }
