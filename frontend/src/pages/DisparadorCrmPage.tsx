@@ -1,6 +1,8 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, FileSpreadsheet, Loader2, Search, Upload, UserPlus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { DisparadorHistorico } from "@/components/disparador-historico";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -14,7 +16,7 @@ type Destino = { funilId: string; funil: string; faseId: string; fase: string };
 type Tag = { id: string; nome: string };
 type Config = { funis: Funil[]; destino: Destino | null; tags: Tag[]; campos: Campo[] };
 type Deal = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
-type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; temDealAtivo: boolean; contato: { id: string; nome: string } | null; deals: Deal[] };
+type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; temDealAtivo: boolean; jaEnviado: { loteId: string; em: string } | null; contato: { id: string; nome: string } | null; deals: Deal[] };
 type ResultadoCriar = { telefone: string; status: "criado" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
 type Planilha = { colunas: string[]; linhas: string[][] };
 
@@ -91,6 +93,13 @@ function Passo({ numero, titulo, texto, children, acoes }: { numero: number; tit
 }
 
 export function DisparadorCrmPage() {
+  const queryClient = useQueryClient();
+  // Abas: Novo envio (padrão) e Histórico (?aba=historico&lote=<id>).
+  const [params, setParams] = useSearchParams();
+  const aba = params.get("aba") === "historico" ? "historico" : "novo";
+  const loteAberto = params.get("lote");
+  const irPara = (proxima: "novo" | "historico", lote?: string | null) => setParams(proxima === "novo" ? {} : lote ? { aba: "historico", lote } : { aba: "historico" });
+  const [ultimoLote, setUltimoLote] = useState<string | null>(null);
   const config = useQuery({ queryKey: ["disparo-crm-config"], queryFn: () => api<Config>("/api/v1/disparo-crm/config"), staleTime: 5 * 60_000 });
   const cfg = config.data?.data;
   const [modo, setModo] = useState<"colar" | "planilha">("colar");
@@ -199,10 +208,13 @@ export function DisparadorCrmPage() {
     mutationFn: async () => {
       const itens = selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] }));
       const todos: ResultadoCriar[] = [];
+      // Cada clique em Criar é um envio registrado no histórico (todas as partes no mesmo envio).
+      const envio = await api<{ id: string }>("/api/v1/disparo-crm/lotes", { method: "POST", body: JSON.stringify({ etiqueta: tag.trim() || undefined, arquivo: modo === "planilha" && nomeArquivo ? nomeArquivo : undefined }) });
+      setUltimoLote(envio.data.id);
       setProgresso({ feitos: 0, total: itens.length });
       try {
         for (const lote of emLotes(itens, LOTE_CRIAR)) {
-          const resposta = await api<ResultadoCriar[]>("/api/v1/disparo-crm/criar", { method: "POST", body: JSON.stringify({ tag: tag.trim() || undefined, itens: lote }) });
+          const resposta = await api<ResultadoCriar[]>("/api/v1/disparo-crm/criar", { method: "POST", body: JSON.stringify({ loteId: envio.data.id, tag: tag.trim() || undefined, itens: lote }) });
           todos.push(...resposta.data);
           // Mostra o resultado de cada lote na tabela enquanto os próximos são criados.
           setResultados((atual) => ({ ...atual, ...Object.fromEntries(resposta.data.map((item) => [item.telefone, item])) }));
@@ -210,6 +222,7 @@ export function DisparadorCrmPage() {
         }
       } finally {
         setProgresso(null);
+        queryClient.invalidateQueries({ queryKey: ["disparo-crm-lotes"] });
       }
       return { data: todos };
     },
@@ -236,11 +249,18 @@ export function DisparadorCrmPage() {
     <div className="grid gap-5">
       <CabecalhoPagina
         titulo="Disparador pelo CRM"
-        descricao="Confira telefones no Bwipo, crie os deals em Candidaturas › Ativações (utm_source disparador, com a etiqueta escolhida e os campos da planilha) A mensagem sai pela automação do CRM na etapa Ativações."
+        descricao="Confira telefones no Bwipo e crie os deals em Candidaturas › Ativações (utm_source disparador, com a etiqueta escolhida e os campos da planilha). A mensagem sai pela automação do CRM. Cada envio fica no Histórico, com o andamento de cada pessoa."
         acoes={<a href={DISPARADOR_INFOJOBS_URL} target="_blank" rel="noreferrer"><Button type="button" variant="secondary"><ExternalLink size={16} /> Abrir disparador Infojobs</Button></a>}
       />
+      <FiltroChips rotulo="Abas do disparador" valor={aba} onChange={(id) => irPara(id)} opcoes={[{ id: "novo", rotulo: "Novo envio" }, { id: "historico", rotulo: "Histórico" }]} />
+      {aba === "historico" ? <DisparadorHistorico loteId={loteAberto} abrir={(id) => irPara("historico", id)} /> : (<>
       {config.isError ? <Alerta>{config.error instanceof ApiError ? config.error.message : "Não foi possível ler o CRM."}</Alerta> : null}
-      {aviso ? <Alerta tom={aviso.tom}>{aviso.texto}</Alerta> : null}
+      {aviso ? (
+        <Alerta tom={aviso.tom}>
+          {aviso.texto}
+          {ultimoLote && !criar.isPending && criar.isSuccess ? <> <button type="button" className="font-semibold underline" onClick={() => irPara("historico", ultimoLote)}>Ver este envio no Histórico</button></> : null}
+        </Alerta>
+      ) : null}
 
       <Passo numero={1} titulo="Telefones" texto="Cole os números ou importe uma planilha (.xlsx ou .csv). Até 1000 por vez.">
         <FiltroChips rotulo="Origem dos telefones" valor={modo} onChange={setModo} opcoes={[{ id: "colar", rotulo: "Colar telefones" }, { id: "planilha", rotulo: "Importar planilha" }]} />
@@ -329,7 +349,8 @@ export function DisparadorCrmPage() {
                           <p className="font-semibold text-navy-900">{item.contato?.nome || linha?.nome || "—"}</p>
                           {linha?.campos.length ? <p className="text-xs text-slate-500">{linha.campos.length} campo(s) da planilha</p> : null}
                         </td>
-                        <td>{!item.valido ? <Badge value="recusado">Inválido</Badge> : item.temDealAtivo ? <Badge value="pausada">Já tem deal</Badge> : <Badge value="ativa">{item.existe ? "Só perdidos" : "Sem deal"}</Badge>}</td>
+                        <td>{!item.valido ? <Badge value="recusado">Inválido</Badge> : item.temDealAtivo ? <Badge value="pausada">Já tem deal</Badge> : <Badge value="ativa">{item.existe ? "Só perdidos" : "Sem deal"}</Badge>}
+                          {item.jaEnviado ? <p className="mt-0.5 text-xs text-amber-700">Já enviado em {new Date(item.jaEnviado.em).toLocaleDateString("pt-BR")}</p> : null}</td>
                         <td className="text-xs text-slate-600">
                           {abertos.length ? abertos.map((deal) => <p key={deal.id}><span className="font-semibold text-slate-700">{deal.etapa}</span> · {deal.funil}</p>) : item.deals.length ? <span className="text-slate-500">{item.deals.length} fechado(s)</span> : <span className="text-slate-400">Sem deal</span>}
                         </td>
@@ -372,6 +393,7 @@ export function DisparadorCrmPage() {
       ) : (
         <Card className={cn("text-sm text-slate-500")}>Depois de conferir, aparece aqui quem já está no CRM, com os deals e as fases, e a opção de criar os deals.</Card>
       )}
+      </>)}
     </div>
   );
 }

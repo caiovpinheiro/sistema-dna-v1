@@ -48,6 +48,7 @@ import type { DossieService } from "../services/dossie.service.js";
 import type { InstituicaoService } from "../services/instituicao.service.js";
 import type { HoleriteService } from "../services/holerite.service.js";
 import { LIMITE_LISTA, separarTelefones, type DisparadorService } from "../services/disparador.service.js";
+import { LIMITE_ANDAMENTO, type DisparadorRegistroService } from "../services/disparador-registro.service.js";
 import { decodificarBase64 } from "../lib/curriculo/arquivo.js";
 import { lerPlanilha } from "../lib/planilha.js";
 import { prepararCurriculo } from "../lib/curriculo/arquivo.js";
@@ -95,6 +96,7 @@ type Services = {
   instituicoes: InstituicaoService;
   holerites: HoleriteService;
   disparador: DisparadorService;
+  disparadorRegistro: DisparadorRegistroService;
   cargos: CargoService;
   sync: SyncCicloService;
 };
@@ -912,7 +914,8 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     const result = await legado.holerite(request.query);
     return ok(result.data, result.meta);
   });
-  // Disparador pelo CRM (Bwipo): confere telefones, cria/move deals e dispara template. Página "disparador-crm".
+  // Disparador pelo CRM (Bwipo): confere telefones, cria deals em Candidaturas > Ativações e registra cada envio
+  // (lotes, pessoas e andamento lido do CRM). Página "disparador-crm".
   api.get("/api/v1/disparo-crm/config", { schema: { tags: ["disparador"] } }, async () => ok(await services.disparador.configuracao()));
   api.post("/api/v1/disparo-crm/verificar", {
     config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
@@ -920,7 +923,9 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   }, async (request) => {
     const telefones = separarTelefones(request.body.telefones);
     if (!telefones.length) throw new AppError(422, "SEM_TELEFONES", "Cole ao menos um telefone com DDD.");
-    return ok(await services.disparador.verificar(telefones));
+    const verificados = await services.disparador.verificar(telefones);
+    const enviados = await services.disparadorRegistro.jaEnviados(verificados.map((v) => v.normalizado ?? ""));
+    return ok(verificados.map((v) => ({ ...v, jaEnviado: (v.normalizado && enviados.get(v.normalizado)) || null })));
   });
   api.post("/api/v1/disparo-crm/planilha", {
     bodyLimit: 12 * 1024 * 1024,
@@ -931,6 +936,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     schema: {
       tags: ["disparador"],
       body: z.object({
+        loteId: z.string().uuid("Envio inválido. Atualize a página."),
         tag: z.string().trim().max(80).optional(),
         itens: z.array(z.object({
           telefone: z.string().trim().min(1).max(40),
@@ -939,7 +945,23 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
         })).min(1, "Escolha ao menos um telefone.").max(LIMITE_LISTA),
       }),
     },
-  }, async (request) => ok(await services.disparador.criar({ ...request.body, origem: `DNA Work - disparador (${request.user.email})` })));
+  }, async (request) => {
+    const { loteId, ...corpo } = request.body;
+    const resultados = await services.disparador.criar({ ...corpo, origem: `DNA Work - disparador (${request.user.email})` });
+    await services.disparadorRegistro.salvar(loteId, corpo.itens, resultados);
+    return ok(resultados);
+  });
+  api.post("/api/v1/disparo-crm/lotes", {
+    schema: { tags: ["disparador"], body: z.object({ etiqueta: z.string().trim().max(80).optional(), arquivo: z.string().trim().max(200).optional() }) },
+  }, async (request) => ok(await services.disparadorRegistro.criarLote({ idUsuario: request.user.sub ?? null, criadoPor: request.user.email, ...request.body })));
+  api.get("/api/v1/disparo-crm/lotes", { schema: { tags: ["disparador"] } }, async () => ok(await services.disparadorRegistro.listarLotes()));
+  api.get("/api/v1/disparo-crm/lotes/:id", {
+    schema: { tags: ["disparador"], params: z.object({ id: z.string().uuid() }) },
+  }, async (request) => ok(await services.disparadorRegistro.lote(request.params.id)));
+  api.post("/api/v1/disparo-crm/lotes/:id/andamento", {
+    config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+    schema: { tags: ["disparador"], params: z.object({ id: z.string().uuid() }), body: z.object({ ids: z.array(z.string().uuid()).min(1).max(LIMITE_ANDAMENTO) }) },
+  }, async (request) => ok(await services.disparadorRegistro.andamento(request.params.id, request.body.ids)));
 
   // Folha de holerite de estágio por empresa e mês (grava em dna_work.holerite_estagio).
   const competenciaSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Informe o mês no formato AAAA-MM.");

@@ -40,6 +40,7 @@ import { DossieService } from "./services/dossie.service.js";
 import { InstituicaoService } from "./services/instituicao.service.js";
 import { HoleriteService } from "./services/holerite.service.js";
 import { DisparadorService } from "./services/disparador.service.js";
+import { DisparadorRegistroService } from "./services/disparador-registro.service.js";
 import { criarTransporteJev } from "./lib/jev/jev.js";
 import { CargoService } from "./services/cargo.service.js";
 import { normalizarAtendimento } from "./lib/atendimento.js";
@@ -178,6 +179,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
     instituicoes: new InstituicaoService(context.db),
     holerites: new HoleriteService(context.db),
     disparador: new DisparadorService(),
+    disparadorRegistro: new DisparadorRegistroService(context.db),
     sync: new SyncCicloService(
       vagasAbertas,
       new CargosSyncService(context.db, context.config, cargos, app.log),

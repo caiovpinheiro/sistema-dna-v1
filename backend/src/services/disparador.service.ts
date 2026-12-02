@@ -68,7 +68,8 @@ export function comRitmo(crm: CrmFn, limite = CHAMADAS_POR_MINUTO, esperar = dor
   }) as CrmFn;
 }
 
-const crmComRitmo = comRitmo(crmRequest);
+/** Cliente do CRM com ritmo, compartilhado por todo o disparador (conferir, criar e andamento). */
+export const comRitmoPadrao = comRitmo(crmRequest);
 
 function texto(valor: unknown) {
   return typeof valor === "string" ? valor.trim() : "";
@@ -144,8 +145,8 @@ export class DisparadorService {
    * campos, etiquetas): vai direto, para a tela não ficar esperando a janela cheia de uma conferência grande.
    */
   constructor(
-    private readonly crm: CrmFn = crmComRitmo,
-    private readonly leitura: CrmFn = crm === crmComRitmo ? crmRequest : crm,
+    private readonly crm: CrmFn = comRitmoPadrao,
+    private readonly leitura: CrmFn = crm === comRitmoPadrao ? crmRequest : crm,
   ) {}
 
   /** Funis com fases, campos personalizados de deal e o que o disparo de template usa. */
