@@ -24,7 +24,7 @@ export const UTM_SOURCE = "disparador";
 
 /** Tamanho máximo de uma lista por chamada (a tela divide listas maiores em lotes). */
 export const LIMITE_LISTA = 300;
-/** Máximo de telefones de uma vez na tela (em lotes) e de contatos num disparo. */
+/** Máximo de telefones de uma vez na tela (ela manda em lotes de até LIMITE_LISTA). */
 export const LIMITE_TOTAL = 1000;
 /** Intervalo entre chamadas ao CRM: ~375 por minuto, abaixo do limite de 400 req/min por token. */
 const INTERVALO_CRM_MS = 160;
@@ -118,18 +118,11 @@ function erroCrm(error: unknown, padrao: string): AppError {
 }
 
 /**
- * Disparador pelo CRM (Bwipo): confere telefones, cria ou move deals na fase escolhida (com campos personalizados
- * vindos da planilha) e dispara um template de WhatsApp por campanha de integração. Só grava no CRM.
+ * Disparador pelo CRM (Bwipo): confere telefones e cria deals em Candidaturas > Ativações (com campos personalizados
+ * vindos da planilha). A mensagem sai pela automação do próprio CRM nessa etapa. Só grava no CRM.
  */
 export class DisparadorService {
-  constructor(
-    private readonly crm: CrmFn = crmComRitmo,
-    private readonly env: Record<string, string | undefined> = process.env,
-  ) {}
-
-  private get canal() {
-    return texto(this.env.BWIPO_CANAL_DISPARO_ID);
-  }
+  constructor(private readonly crm: CrmFn = crmComRitmo) {}
 
   /** Funis com fases, campos personalizados de deal e o que o disparo de template usa. */
   async configuracao() {
@@ -155,10 +148,6 @@ export class DisparadorService {
         destino: funil && fase ? { funilId: funil.id, funil: funil.nome, faseId: fase.id, fase: fase.nome } : null,
         tags: itensDe<CrmTag>(tags).map((t) => ({ id: t.id, nome: texto(t.name) })).filter((t) => t.id && t.nome).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
         campos: itensDe<CrmCampo>(camposDeal).map((c) => ({ id: c.id, nome: texto(c.name), rotulo: texto(c.label) || texto(c.name), tipo: texto(c.type) })),
-        disparo: {
-          canalConfigurado: Boolean(this.canal),
-          templates: texto(this.env.BWIPO_TEMPLATES_DISPARO).split(",").map((nome) => nome.trim()).filter(Boolean),
-        },
       };
     } catch (error) {
       throw erroCrm(error, "Não foi possível ler funis e campos do CRM.");
@@ -274,52 +263,5 @@ export class DisparadorService {
         return { telefone: item.telefone, status: "erro", contatoId: null, dealId: null, motivo: erro.message };
       }
     });
-  }
-
-  /**
-   * Dispara um template de WhatsApp só para os contatos escolhidos: etiqueta temporária nos contatos + campanha
-   * de integração filtrada por essa etiqueta + lançamento. Canal: BWIPO_CANAL_DISPARO_ID ou o da última conversa.
-   */
-  async disparar(input: { contatoIds: string[]; template: string; idioma: string; nome: string }) {
-    const ids = [...new Set(input.contatoIds.filter(Boolean))];
-    if (!ids.length) throw new AppError(422, "SEM_CONTATOS", "Escolha ao menos um contato que já esteja no CRM.");
-    if (ids.length > LIMITE_TOTAL) throw new AppError(422, "LISTA_GRANDE", `Dispare para até ${LIMITE_TOTAL} contatos por vez.`);
-    const agora = new Date();
-    const carimbo = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(agora).replace(/\D/g, "").slice(0, 12);
-    try {
-      const tag = await this.crm<{ id?: string; tag?: { id?: string } }>("/api/tags", {
-        method: "POST",
-        body: JSON.stringify({ name: `disparo-sistema-${carimbo}`, color: "#0e7490" }),
-      });
-      const tagId = tag.id ?? tag.tag?.id;
-      if (!tagId) throw new AppError(502, "CRM_FALHOU", "O CRM não devolveu a etiqueta do disparo.");
-      const falhas: string[] = [];
-      await emLotes(ids, 4, async (id) => {
-        try {
-          await this.crm(`/api/contacts/${encodeURIComponent(id)}/tags`, { method: "POST", body: JSON.stringify({ tagId }) });
-        } catch {
-          falhas.push(id);
-        }
-      });
-      if (falhas.length === ids.length) throw new AppError(502, "CRM_FALHOU", "Não foi possível marcar os contatos para o disparo.");
-      const canal = this.canal;
-      const criada = await this.crm<{ campaign?: { id?: string } }>("/api/integrations/campaigns", {
-        method: "POST",
-        body: JSON.stringify({
-          name: input.nome || `Disparo DNA Work ${carimbo}`,
-          type: "TEMPLATE",
-          ...(canal ? { channelId: canal } : { useLastConversationChannel: true }),
-          filters: { tagIds: [tagId] },
-          templateName: input.template,
-          templateLanguage: input.idioma || "pt_BR",
-        }),
-      });
-      const campanhaId = criada.campaign?.id;
-      if (!campanhaId) throw new AppError(502, "CRM_FALHOU", "O CRM não devolveu a campanha criada.");
-      await this.crm(`/api/integrations/campaigns/${encodeURIComponent(campanhaId)}/launch`, { method: "POST" });
-      return { campanhaId, etiqueta: `disparo-sistema-${carimbo}`, contatos: ids.length - falhas.length, semEtiqueta: falhas.length, canal: canal ? "configurado" : "ultima_conversa" };
-    } catch (error) {
-      throw erroCrm(error, "Não foi possível disparar pelo CRM.");
-    }
   }
 }

@@ -42,7 +42,7 @@ test("verificar: existe, não existe e telefone inválido", async () => {
     if (path.startsWith("/api/deals?contactPhone=5511970350419")) return { items: [{ id: "d1", title: "Negócio", status: "LOST", stage: { id: "s1", name: "Lead", pipeline: { id: "p1", name: "Candidaturas" } } }, { id: "d2", status: "OPEN", stage: { id: "s2", name: "Ativações", pipeline: { id: "p1", name: "Candidaturas" } } }] };
     return { items: [] };
   });
-  const [mateus, novo, ruim] = await new DisparadorService(crm, {}).verificar(["(11) 97035-0419", "41984941906", "123"]);
+  const [mateus, novo, ruim] = await new DisparadorService(crm).verificar(["(11) 97035-0419", "41984941906", "123"]);
   assert.equal(mateus.existe, true);
   assert.equal(mateus.contato?.nome, "Mateus");
   assert.deepEqual(mateus.deals.map((d) => d.id), ["d2", "d1"]);
@@ -69,7 +69,7 @@ test("criar: só quem não tem deal ou só tem perdidos; sempre em Candidaturas 
     return {};
   });
   const itens = [{ telefone: "41984941906", nome: "Talita", campos: [{ fieldId: "f1", value: "Atendente" }, { fieldId: "f2", value: " " }] }, { telefone: "11970350419" }, { telefone: "21999990000" }, { telefone: "abc" }];
-  const r = await new DisparadorService(crm, {}).criar({ itens, origem: "teste", tag: "ativacao dezembro" });
+  const r = await new DisparadorService(crm).criar({ itens, origem: "teste", tag: "ativacao dezembro" });
   assert.deepEqual(r.map((x) => x.status), ["criado", "ja_estava", "ja_estava", "erro"]);
   assert.equal(r[0].motivo, null);
   assert.equal(r[1].motivo, "Já tem deal em Ativações · B2B; nada foi alterado.");
@@ -93,7 +93,7 @@ test("criar: etiqueta nova é criada; sem Candidaturas > Ativações recusa", as
     if (path === "/api/leads") return { contact: { id: "c3", adUtmSource: "disparador" }, deal: { id: "d3" } };
     return {};
   });
-  const r = await new DisparadorService(crm, {}).criar({ itens: [{ telefone: "41984941906" }], origem: "teste", tag: "lote-teste" });
+  const r = await new DisparadorService(crm).criar({ itens: [{ telefone: "41984941906" }], origem: "teste", tag: "lote-teste" });
   assert.equal(r[0].status, "criado");
   assert.deepEqual(chamadas.find((c) => c.path === "/api/tags" && c.metodo === "POST")?.corpo, { name: "lote-teste", color: "#0e7490" });
   assert.ok(chamadas.some((c) => c.path === "/api/deals/d3/tags"));
@@ -101,31 +101,7 @@ test("criar: etiqueta nova é criada; sem Candidaturas > Ativações recusa", as
   assert.equal(chamadas.some((c) => c.path === "/api/contacts/c3"), false);
 
   const { crm: semDestino } = crmFalso((path) => (path === "/api/pipelines" ? [{ id: "p0", name: "B2B", stages: [{ id: "x1", name: "Prospect" }] }] : []));
-  await assert.rejects(new DisparadorService(semDestino, {}).criar({ itens: [{ telefone: "41984941906" }], origem: "t" }), /Candidaturas/);
-});
-
-test("disparar: etiqueta nos contatos, campanha filtrada pela etiqueta e lançamento", async () => {
-  const { crm, chamadas } = crmFalso((path) => {
-    if (path === "/api/tags") return { id: "t1" };
-    if (path === "/api/integrations/campaigns") return { campaign: { id: "camp1" } };
-    return {};
-  });
-  const r = await new DisparadorService(crm, { BWIPO_CANAL_DISPARO_ID: "ch1" }).disparar({ contatoIds: ["c1", "c2", "c1"], template: "ativacao_vaga", idioma: "pt_BR", nome: "" });
-  assert.equal(r.campanhaId, "camp1");
-  assert.equal(r.contatos, 2);
-  const campanha = chamadas.find((c) => c.path === "/api/integrations/campaigns")?.corpo as Record<string, unknown>;
-  assert.equal(campanha.channelId, "ch1");
-  assert.deepEqual(campanha.filters, { tagIds: ["t1"] });
-  assert.equal(campanha.templateName, "ativacao_vaga");
-  assert.deepEqual(chamadas.map((c) => c.path), ["/api/tags", "/api/contacts/c1/tags", "/api/contacts/c2/tags", "/api/integrations/campaigns", "/api/integrations/campaigns/camp1/launch"]);
-});
-
-test("sem canal configurado usa o canal da última conversa", async () => {
-  const { crm, chamadas } = crmFalso((path) => (path === "/api/tags" ? { id: "t1" } : path === "/api/integrations/campaigns" ? { campaign: { id: "x" } } : {}));
-  await new DisparadorService(crm, {}).disparar({ contatoIds: ["c1"], template: "t", idioma: "pt_BR", nome: "" });
-  const campanha = chamadas.find((c) => c.path === "/api/integrations/campaigns")?.corpo as Record<string, unknown>;
-  assert.equal(campanha.useLastConversationChannel, true);
-  assert.equal("channelId" in campanha, false);
+  await assert.rejects(new DisparadorService(semDestino).criar({ itens: [{ telefone: "41984941906" }], origem: "t" }), /Candidaturas/);
 });
 
 test("ritmo do CRM: espaça as chamadas e tenta de novo no 429", async () => {
@@ -147,7 +123,7 @@ test("ritmo do CRM: espaça as chamadas e tenta de novo no 429", async () => {
 
 test("verificar: usa o contato que vem no deal sem consultar /api/contacts", async () => {
   const { crm, chamadas } = crmFalso((path) => (path.startsWith("/api/deals?") ? { items: [{ id: "d1", status: "OPEN", contact: { id: "c7", name: "Caio" } }] } : { items: [] }));
-  const [r] = await new DisparadorService(crm, {}).verificar(["11945010493"]);
+  const [r] = await new DisparadorService(crm).verificar(["11945010493"]);
   assert.deepEqual(r.contato, { id: "c7", nome: "Caio" });
   assert.equal(r.existe, true);
   assert.equal(chamadas.some((c) => c.path.startsWith("/api/contacts")), false);

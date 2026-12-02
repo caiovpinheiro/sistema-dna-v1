@@ -1,7 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, ExternalLink, FileSpreadsheet, Loader2, Search, Send, Upload, UserPlus, X } from "lucide-react";
+import { ExternalLink, FileSpreadsheet, Loader2, Search, Upload, UserPlus, X } from "lucide-react";
 import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -13,7 +12,7 @@ type Funil = { id: string; nome: string; padrao: boolean; fases: Fase[] };
 type Campo = { id: string; nome: string; rotulo: string; tipo: string };
 type Destino = { funilId: string; funil: string; faseId: string; fase: string };
 type Tag = { id: string; nome: string };
-type Config = { funis: Funil[]; destino: Destino | null; tags: Tag[]; campos: Campo[]; disparo: { canalConfigurado: boolean; templates: string[] } };
+type Config = { funis: Funil[]; destino: Destino | null; tags: Tag[]; campos: Campo[] };
 type Deal = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
 type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: Deal[] };
 type ResultadoCriar = { telefone: string; status: "criado" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
@@ -87,7 +86,6 @@ function Passo({ numero, titulo, texto, children, acoes }: { numero: number; tit
 }
 
 export function DisparadorCrmPage() {
-  const [confirmar, modalConfirmacao] = useConfirmacao();
   const config = useQuery({ queryKey: ["disparo-crm-config"], queryFn: () => api<Config>("/api/v1/disparo-crm/config"), staleTime: 5 * 60_000 });
   const cfg = config.data?.data;
   const [modo, setModo] = useState<"colar" | "planilha">("colar");
@@ -102,8 +100,6 @@ export function DisparadorCrmPage() {
   const [marcados, setMarcados] = useState<string[]>([]);
   const [tag, setTag] = useState("");
   const [resultados, setResultados] = useState<Record<string, ResultadoCriar>>({});
-  const [template, setTemplate] = useState("");
-  const [idioma, setIdioma] = useState("pt_BR");
   const [progresso, setProgresso] = useState<{ feitos: number; total: number } | null>(null);
   const [aviso, setAviso] = useState<{ tom: "info" | "erro"; texto: string } | null>(null);
 
@@ -182,8 +178,6 @@ export function DisparadorCrmPage() {
   const contagem = { crm: (verificados ?? []).filter((i) => i.existe).length, novo: (verificados ?? []).filter((i) => i.valido && !i.existe).length, invalido: (verificados ?? []).filter((i) => !i.valido).length };
   const selecionados = (verificados ?? []).filter((item) => marcados.includes(item.telefone) && item.valido);
   const todosVisiveisMarcados = visiveis.length > 0 && visiveis.filter((i) => i.valido).every((item) => marcados.includes(item.telefone));
-  // Contatos que podem receber o template: já estavam no CRM ou acabaram de ser criados.
-  const contatosParaDisparo = [...new Set(selecionados.map((item) => resultados[item.telefone]?.contatoId ?? item.contato?.id ?? null).filter((id): id is string => Boolean(id)))];
 
   const criar = useMutation({
     mutationFn: async () => {
@@ -210,15 +204,6 @@ export function DisparadorCrmPage() {
     onError: (error) => setAviso({ tom: "erro", texto: error.message }),
   });
 
-  const disparar = useMutation({
-    mutationFn: () => api<{ campanhaId: string; etiqueta: string; contatos: number; semEtiqueta: number; canal: string }>("/api/v1/disparo-crm/disparar", {
-      method: "POST",
-      body: JSON.stringify({ contatoIds: contatosParaDisparo, template: template.trim(), idioma: idioma.trim() || "pt_BR", nome: `Disparo ${template.trim()} — ${new Date().toLocaleDateString("pt-BR")}` }),
-    }),
-    onSuccess: (resposta) => setAviso({ tom: "info", texto: `Disparo lançado no CRM para ${resposta.data.contatos} contato(s) (etiqueta ${resposta.data.etiqueta}). Acompanhe em Campanhas no Bwipo.${resposta.data.semEtiqueta ? ` ${resposta.data.semEtiqueta} não puderam ser marcados e ficaram de fora.` : ""}` }),
-    onError: (error) => setAviso({ tom: "erro", texto: error instanceof ApiError ? error.message : "Não foi possível disparar." }),
-  });
-
   function alternar(telefone: string) {
     setMarcados((atual) => (atual.includes(telefone) ? atual.filter((t) => t !== telefone) : [...atual, telefone]));
   }
@@ -229,14 +214,13 @@ export function DisparadorCrmPage() {
     if (arquivo) lerArquivo.mutate(arquivo);
   }
 
-  const ocupado = verificar.isPending || criar.isPending || disparar.isPending;
+  const ocupado = verificar.isPending || criar.isPending;
 
   return (
     <div className="grid gap-5">
-      {modalConfirmacao}
       <CabecalhoPagina
         titulo="Disparador pelo CRM"
-        descricao="Confira telefones no Bwipo, crie os deals em Candidaturas › Ativações (utm_source disparador, com a etiqueta escolhida e os campos da planilha) e dispare o template de WhatsApp para os selecionados."
+        descricao="Confira telefones no Bwipo, crie os deals em Candidaturas › Ativações (utm_source disparador, com a etiqueta escolhida e os campos da planilha) A mensagem sai pela automação do CRM na etapa Ativações."
         acoes={<a href={DISPARADOR_INFOJOBS_URL} target="_blank" rel="noreferrer"><Button type="button" variant="secondary"><ExternalLink size={16} /> Abrir disparador Infojobs</Button></a>}
       />
       {config.isError ? <Alerta>{config.error instanceof ApiError ? config.error.message : "Não foi possível ler o CRM."}</Alerta> : null}
@@ -366,32 +350,11 @@ export function DisparadorCrmPage() {
               <Button type="button" className="w-full" disabled={ocupado || !destino || !selecionados.length} onClick={() => criar.mutate()}>
                 {criar.isPending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />} {criar.isPending ? `Criando no CRM… ${progresso ? `${progresso.feitos}/${progresso.total}` : ""}` : `Criar ${selecionados.length} no CRM`}
               </Button>
-
-              <div className="grid gap-3 border-t border-slate-200 pt-4">
-                <p className="text-sm font-bold text-navy-900">Disparar template de WhatsApp</p>
-                <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
-                  <Field label="Template aprovado">
-                    <Input list="templates-disparo" placeholder="nome_do_template" value={template} onChange={(event) => setTemplate(event.target.value.trim())} />
-                  </Field>
-                  <Field label="Idioma"><Input value={idioma} onChange={(event) => setIdioma(event.target.value)} /></Field>
-                </div>
-                <datalist id="templates-disparo">{(cfg?.disparo.templates ?? []).map((nome) => <option key={nome} value={nome} />)}</datalist>
-                <p className="text-xs text-slate-500">
-                  {cfg?.disparo.canalConfigurado ? "Sai pelo canal de WhatsApp configurado para disparos." : "Sem canal configurado: sai pelo canal da última conversa de cada contato (contato sem conversa não recebe)."}
-                  {" "}Vai para {contatosParaDisparo.length} contato(s) já no CRM entre os marcados; crie os novos antes.
-                </p>
-                <Button type="button" variant="secondary" className="w-full" disabled={ocupado || !template || !contatosParaDisparo.length} onClick={async () => {
-                  if (await confirmar({ titulo: "Disparar o template?", mensagem: `Disparar o template "${template}" para ${contatosParaDisparo.length} contato(s) pelo CRM?`, confirmar: "Disparar", perigo: false })) disparar.mutate();
-                }}>
-                  {disparar.isPending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />} {disparar.isPending ? "Disparando…" : `Disparar para ${contatosParaDisparo.length}`}
-                </Button>
-                {disparar.isSuccess ? <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800"><Check size={14} /> Campanha lançada no CRM.</p> : null}
-              </div>
             </Passo>
           </aside>
         </div>
       ) : (
-        <Card className={cn("text-sm text-slate-500")}>Depois de conferir, aparece aqui quem já está no CRM, com os deals e as fases, e as opções de criar e disparar.</Card>
+        <Card className={cn("text-sm text-slate-500")}>Depois de conferir, aparece aqui quem já está no CRM, com os deals e as fases, e a opção de criar os deals.</Card>
       )}
     </div>
   );
