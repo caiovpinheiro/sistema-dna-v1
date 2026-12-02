@@ -86,7 +86,7 @@ Variáveis de ambiente (só os nomes):
 ## Como testar
 
 - `cd backend && npm test` (arquivo `test/disparador.test.ts`: telefones colados, CSV e xlsx, verificar, criar em Candidaturas › Ativações com utm e etiqueta existente/nova, sem mexer em quem tem deal aberto/ganho e criando para quem só tem perdidos, recusa sem o destino, verificar com uma chamada por telefone e `temDealAtivo`, janela de ritmo e nova tentativa no 429).
-- `backend/test/disparador-registro.test.ts` usa Postgres embutido, que não roda como root (no container de agente falha no before; no CI roda).
+- `backend/test/disparador-registro.test.ts` usa Postgres embutido, que não roda como root. Com `DISPARADOR_TEST_DATABASE_URL` apontando para um banco descartável (o teste apaga e recria o schema `dna_work`), usa esse Postgres: `DISPARADOR_TEST_DATABASE_URL=postgres://... npx tsx --test test/disparador-registro.test.ts`.
 - Histórico: depois de um Criar, clicar em "Ver este envio no Histórico", depois em "Consultar andamento", e conferir etapa e resposta com o Bwipo.
 - Na tela, conferir que o passo 3 mostra "Candidaturas › Ativações"; criar um deal com um número seu e uma etiqueta; no Bwipo, ver o deal em Ativações com a etiqueta e o contato com utm_source "disparador".
 - Na tela, com um usuário com a página liberada: colar dois telefones (um existente, um novo), "Conferir no CRM", conferir os selos; importar um `.xlsx` com colunas Telefone/Nome/um campo, conferir as sugestões do mapeamento.

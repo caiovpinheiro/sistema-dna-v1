@@ -14,22 +14,25 @@ import type { CrmFn } from "../src/services/disparador.service.js";
 
 const port = 55461;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const embedded = new EmbeddedPostgres({
+// Com DISPARADOR_TEST_DATABASE_URL usa um Postgres já ligado (banco descartável); sem ele, sobe o embutido.
+const urlExterna = process.env.DISPARADOR_TEST_DATABASE_URL;
+const embedded = urlExterna ? null : new EmbeddedPostgres({
   databaseDir: fs.mkdtempSync(path.join(os.tmpdir(), "dnawork-disparador-")),
   user: "postgres", password: "postgres", port, persistent: false, initdbFlags: INICIAR_UTF8,
 });
 let db: pg.Pool;
 
 before(async () => {
-  await ligarBancoEmbutido(embedded, { port, user: "postgres", password: "postgres" });
-  db = new pg.Pool({ host: "127.0.0.1", port, user: "postgres", password: "postgres", database: "postgres" });
-  await db.query("CREATE SCHEMA IF NOT EXISTS dna_work");
+  if (embedded) await ligarBancoEmbutido(embedded, { port, user: "postgres", password: "postgres" });
+  db = urlExterna ? new pg.Pool({ connectionString: urlExterna }) : new pg.Pool({ host: "127.0.0.1", port, user: "postgres", password: "postgres", database: "postgres" });
+  await db.query("DROP SCHEMA IF EXISTS dna_work CASCADE");
+  await db.query("CREATE SCHEMA dna_work");
   await db.query(fs.readFileSync(path.join(root, "prisma/migrations/20261202120000_disparador_registro/migration.sql"), "utf8"));
 });
 
 after(async () => {
   await db?.end();
-  await embedded.stop();
+  await embedded?.stop();
 });
 
 test("registro: lote, pessoas, já enviados e andamento lido do CRM", async () => {
