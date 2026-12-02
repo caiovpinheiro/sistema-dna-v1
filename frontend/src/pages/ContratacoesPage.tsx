@@ -74,7 +74,7 @@ export function ContratacoesPage() {
         </CampoFiltro>
         <CampoFiltro rotulo="Situação">
           <Select aria-label="Situação" defaultValue={params.get("status") ?? ""} onChange={(event) => update("status", event.target.value)}>
-            <option value="">Todas</option><option value="1">Ativa</option><option value="2">Encerrada</option>
+            <option value="">Todas</option><option value="1">Ativa</option><option value="2">Encerrada</option><option value="3">Desfeita</option>
           </Select>
         </CampoFiltro>
         <CampoFiltro rotulo="Início a partir de">

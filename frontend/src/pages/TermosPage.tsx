@@ -89,6 +89,7 @@ const FILTROS_STATUS: Array<{ id: string; rotulo: string }> = [
   { id: "enviado", rotulo: "Aguardando" },
   { id: "assinado", rotulo: "Assinado" },
   { id: "recusado", rotulo: "Recusado" },
+  { id: "cancelado", rotulo: "Cancelado" },
 ];
 
 function dataDoTermo(valor: string) {

@@ -1,6 +1,6 @@
 # Agente — Contratações
 
-> Última revisão: 2026-12-01 (Editar rescisão: bloco "Quem assina" para trocar nome e e-mail das partes só nesta rescisão)
+> Última revisão: 2026-12-02 (situação "Desfeita", status 3: contratação desfeita pelo TCE sem rescisão; filtro de Situação ganhou "Desfeita"); 2026-12-01 (Editar rescisão: bloco "Quem assina" para trocar nome e e-mail das partes só nesta rescisão)
 
 ## Para que serve
 
@@ -63,7 +63,7 @@ Respostas seguem o envelope `{ success, data, meta }`.
 
 Banco: Postgres, schema `dna_work` (cópia do Lightsail). Nenhuma escrita no MySQL do Lightsail neste fluxo (não encontrado).
 
-- `dna_work.conratacaovaga` (nome com erro de digitação, é o real) — lida e gravada. Campos: `id_contratacao` (sequence `conratacaovaga_id_contratacao_seq`), `id_vaga`, `id_candidato`, `id_empresa`, `data_contratacao`, `datainicio`, `datafim`, `data_demicao`, `status` (1 ativa / 2 encerrada por padrão), `contador`, `comparador`. Datas no formato legado `AAAA/MM/DD` (convertidas em `lib/dates.ts`).
+- `dna_work.conratacaovaga` (nome com erro de digitação, é o real) — lida e gravada. Campos: `id_contratacao` (sequence `conratacaovaga_id_contratacao_seq`), `id_vaga`, `id_candidato`, `id_empresa`, `data_contratacao`, `datainicio`, `datafim`, `data_demicao`, `status` (1 ativa / 2 encerrada / 3 desfeita por padrão), `contador`, `comparador`. Datas no formato legado `AAAA/MM/DD` (convertidas em `lib/dates.ts`).
 - `dna_work.colaborador` — insere um registro por contratação (`id_colaborador` UUID, `id_contratacao`, cargo, salário, carga etc.); no encerramento muda `status_colaborador`.
 - `dna_work.candidato` — `colaborador` (1/0), `id_empresa`, `ultimaalteracao` atualizados na contratação e no encerramento.
 - `dna_work.vaga` — lida e travada (`FOR UPDATE`); `quantidade_posicoes` vira 1 se estiver nula; `status` vira `VAGA_STATUS_OCUPADA` quando a última posição é preenchida.
@@ -72,7 +72,7 @@ Banco: Postgres, schema `dna_work` (cópia do Lightsail). Nenhuma escrita no MyS
 - `dna_work.rescisao_documento` — uma linha por contratação (`id_contratacao` UNIQUE): `nome`, `motivo`, `motivo_interno`, `avaliacao`, `resumo`, `data_demissao`, `cargo`, `empresa`, `texto`, `assinatura`, `zapsign_token`, `sign_url`, `signatarios` (JSON em texto), `preview_url`, `enviado_em`, `assinantes` (JSON `[{papel, nome, email}]` com a troca de quem assina feita na tela; não é apagado ao editar). Tabela/colunas criadas em tempo de execução por `garantirRescisao` (`contratacao.repository.ts:134-157`) e também pela migration `prisma/migrations/20261028150000_rescisao_documento`.
 - Somente leitura: `dna_work.empresa`, `dna_work.modalidade_vaga`, `dna_work.instituicao` (diretor/e-mail da escola), `dna_work.agente_integracao` (signatário "Agente"), `dna_work.contratos_gerados`, `assinatura_digital`, `texto_contrato`, `usuario` (documentos históricos).
 
-Serviço externo: **ZapSign** (`lib/zapsign.ts`), variáveis `ZAPSIGN_API_URL`, `ZAPSIGN_API_TOKEN`, `ZAPSIGN_USER_TOKEN`, `ZAPSIGN_AGENTE_ID` (vira `folder_path`). Outras variáveis: `CONTRATACAO_STATUS_ATIVO`, `CONTRATACAO_STATUS_ENCERRADO`, `COLABORADOR_STATUS_ATIVO`, `COLABORADOR_STATUS_INATIVO`, `VAGA_STATUS_OCUPADA`, `ALLOW_MULTIPLE_ACTIVE_LINKS` (`backend/src/config.ts:23-37`).
+Serviço externo: **ZapSign** (`lib/zapsign.ts`), variáveis `ZAPSIGN_API_URL`, `ZAPSIGN_API_TOKEN`, `ZAPSIGN_USER_TOKEN`, `ZAPSIGN_AGENTE_ID` (vira `folder_path`). Outras variáveis: `CONTRATACAO_STATUS_ATIVO`, `CONTRATACAO_STATUS_ENCERRADO`, `CONTRATACAO_STATUS_DESFEITO`, `COLABORADOR_STATUS_ATIVO`, `COLABORADOR_STATUS_INATIVO`, `VAGA_STATUS_OCUPADA`, `ALLOW_MULTIPLE_ACTIVE_LINKS` (`backend/src/config.ts:23-37`).
 
 ## Regras e comportamentos importantes
 
@@ -110,6 +110,13 @@ Encerramento (`contratacao.service.ts:311-369`):
 - Nome do documento: `tipo_vaga === 1` → "Rescisão de estágio", senão "Rescisão CLT" (`:329`).
 - O resumo é pré-preenchido no frontend com `atribu_contrato` (ou `atribuicaoes`) da vaga, sem HTML.
 
+Desfazer (`ContratacaoService.desfazerNo`, chamado só pelo "Desfazer contrato" da tela do TCE, dentro da transação dele):
+- Para contratação que não chegou a começar. Só ativa e sem `data_demicao` (409 `CONTRATACAO_NAO_ATIVA`).
+- Grava `status = CONTRATACAO_STATUS_DESFEITO` (3; o código não existia em `conratacaovaga`), **sem** `data_demicao`, `datafim` nem `rescisao_documento`. Colaborador inativo; `candidato.colaborador = 0` se não houver outro vínculo ativo.
+- Processos `contratado` dessa contratação vão para `desistente`, com movimento "Contratação desfeita pelo TCE (sem rescisão): <motivo>".
+- A vaga volta para aberta (código 0) se estava "contratada" e ficou com posição livre (mesma regra da troca de vaga).
+- `presentContratacao` devolve `situacao: "desfeita"`; o filtro de Situação de Consultar tem "Desfeita" (`status=3`). O painel não conta desfeitas em "contratações" do período.
+
 Contrato faltante (aviso, não bloqueia):
 - Ao clicar "Gerar rescisão e demitir", a tela chama `GET /contratacoes/:id/contratos-faltantes`. Lista vazia (ou erro na conferência) → demite direto, como antes. Com itens → aviso "Contrato faltante"; "Seguir com rescisão" demite normalmente, "Cancelar" fecha sem gravar nada.
 - Faltante do sistema antigo: `contratos_gerados` do candidato nesta vaga, com `contratos_diversos.tipo = 'Candidato'`, `devolucao = '1'`, `status <> '3'` e `devolvido` 0 ou vazio (mesma regra de Documentos pendentes). "Ver contrato" abre o texto de `texto_contrato` dentro do aviso.
@@ -130,7 +137,7 @@ Listagem:
 
 ## Cuidados ao mudar
 
-- O frontend usa `status=1`/`2` fixos (filtro de Consultar e `RescisaoPage`), mas o backend usa `CONTRATACAO_STATUS_ATIVO/ENCERRADO`. Se as variáveis mudarem, as telas filtram errado.
+- O frontend usa `status=1`/`2`/`3` fixos (filtro de Consultar e `RescisaoPage`), mas o backend usa `CONTRATACAO_STATUS_ATIVO/ENCERRADO`. Se as variáveis mudarem, as telas filtram errado.
 - `DocumentosContratacao` é compartilhado entre ficha e rescisão; as chaves de cache `contratacao-documentos` e `contratacao-assinatura` são invalidadas nas duas telas.
 - `ContratacaoService.list` também atende `/candidatos/:id/contratacoes`, `/empresas/:id/contratacoes` e `/vagas/:id/contratacoes` (fichas de Candidato, Empresa e Vaga) e o repo serve o dashboard (`recent`). Mudar o `SELECT`/`presentContratacao` afeta essas telas.
 - O webhook `/api/v1/zapsign/webhook` é compartilhado com os termos (TCE); `TermoService.receberWebhook` roda antes e lança 400 se não houver `token`.

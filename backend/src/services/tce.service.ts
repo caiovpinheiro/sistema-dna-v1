@@ -12,10 +12,13 @@ import { fillTceTemplate, paraAssinaturaEmPapel, partesDoTce } from "../lib/tce-
 import { APOLICE_SEGURO, emissaoComData, CARGA_HORARIA_DIARIA, CARGA_HORARIA_SEMANAL, CAMPOS_DATA, dataParaPdf, emptyManual, ESCOLA_KEYS, type Concedente, type ManualData } from "../lib/tce-fields.js";
 import { preenchimentoDoCandidato, vagaParaTce, type CandidatoTce, type LinhaVagaTce, type VagaTce } from "../lib/tce-candidato.js";
 import { one } from "../repositories/sql.js";
+import { legacyToIso } from "../lib/dates.js";
 import { enviarModelo, textoHtml } from "../lib/email-modelo.js";
-import { criarDocumentoZapSign } from "../lib/zapsign.js";
+import { criarDocumentoZapSign, excluirDocumentoZapSign } from "../lib/zapsign.js";
 import { enviarEmailMailjet } from "../lib/mailjet.js";
 import type { TermoService } from "./termo.service.js";
+import type { ContratacaoService } from "./contratacao.service.js";
+import { candidatoDoTce } from "../repositories/candidato-documento.repository.js";
 import { condicaoPorPalavras, palavrasDaBusca } from "../lib/busca-texto.js";
 import { cnpjParaDocumento } from "../lib/cobranca-pela-matriz.js";
 
@@ -27,11 +30,19 @@ export type GerarTceInput = {
   idContratacao?: number | null;
 };
 
+export type ContratacaoDoTermo = {
+  id_contratacao: number;
+  cargo: string | null;
+  empresa: string | null;
+  data_inicio: string | null;
+};
+
 export class TceService {
   constructor(
     private readonly db: Pool,
     private readonly config: AppConfig,
     private readonly termos: TermoService,
+    private readonly contratacoes?: ContratacaoService,
   ) {}
 
   listarEmpresas() {
@@ -479,6 +490,106 @@ export class TceService {
       enviados.push(destino.email);
     }
     return { enviados };
+  }
+
+  /**
+   * Contratação ativa que o "Desfazer contrato" vai desfazer: a ligada ao termo; se o termo não tiver (gerado a partir
+   * do candidato), a contratação ativa do mesmo candidato (escolhido na tela, documentos do TCE ou CPF) na empresa do
+   * termo; se não houver nessa empresa, a única contratação ativa do candidato. Nenhuma → null (só cancela o termo).
+   */
+  private async contratacaoDoTermo(id: string, idContratacao: number | null): Promise<ContratacaoDoTermo | null> {
+    const ativo = this.config.CONTRATACAO_STATUS_ATIVO;
+    const select = `
+      SELECT cv.id_contratacao, cv.id_empresa::text AS id_empresa, v.cargo, coalesce(e.nome_fantasia, e.razao_social) AS empresa, cv.datainicio
+      FROM dna_work.conratacaovaga cv
+      LEFT JOIN dna_work.vaga v ON v.id_vaga = cv.id_vaga
+      LEFT JOIN dna_work.empresa e ON e.id_empresa = cv.id_empresa`;
+    type Linha = { id_contratacao: number; id_empresa: string | null; cargo: string | null; empresa: string | null; datainicio: string | null };
+    const formatar = (linha: Linha | undefined | null): ContratacaoDoTermo | null => linha ? {
+      id_contratacao: Number(linha.id_contratacao),
+      cargo: linha.cargo,
+      empresa: linha.empresa,
+      data_inicio: legacyToIso(linha.datainicio),
+    } : null;
+    if (idContratacao) {
+      const { rows } = await this.db.query<Linha>(`${select} WHERE cv.id_contratacao = $1 AND cv.status = $2 AND nullif(btrim(coalesce(cv.data_demicao, '')), '') IS NULL`, [idContratacao, ativo]);
+      return formatar(rows[0]);
+    }
+    const salvo = await this.db.query<{ empresa_id: string | null; cpf: string | null }>(
+      "SELECT empresa_id::text AS empresa_id, payload->'campos'->>'cpf' AS cpf FROM public.tces WHERE id = $1",
+      [id],
+    ).catch(() => ({ rows: [] as Array<{ empresa_id: string | null; cpf: string | null }> }));
+    const documento = await this.db.query<{ id_candidato: string }>(
+      "SELECT id_candidato FROM public.candidato_documentos WHERE tce_id::text = $1 LIMIT 1",
+      [id],
+    ).catch(() => ({ rows: [] as Array<{ id_candidato: string }> }));
+    const idCandidato = documento.rows[0]?.id_candidato
+      ?? await candidatoDoTce(this.db, { cpf: salvo.rows[0]?.cpf ?? null }).catch(() => null);
+    if (!idCandidato) return null;
+    const { rows } = await this.db.query<Linha>(`
+      ${select}
+      WHERE cv.id_candidato = $1 AND cv.status = $2 AND nullif(btrim(coalesce(cv.data_demicao, '')), '') IS NULL
+      ORDER BY cv.id_contratacao DESC
+    `, [idCandidato, ativo]);
+    const empresa = salvo.rows[0]?.empresa_id ?? null;
+    const naEmpresa = empresa ? rows.find((linha) => linha.id_empresa === empresa) : undefined;
+    return formatar(naEmpresa ?? (rows.length === 1 ? rows[0] : null));
+  }
+
+  private bloqueioDesfazer(status: string) {
+    if (status === "assinado") throw new AppError(409, "TERMO_ASSINADO", "Este TCE já foi assinado por todos. Para encerrar, use a rescisão.");
+    if (status === "cancelado") throw new AppError(409, "TERMO_CANCELADO", "Este TCE já foi cancelado.");
+  }
+
+  /** O que o "Desfazer contrato" vai fazer, para a tela mostrar antes de confirmar. Não muda nada. */
+  async previaDesfazer(id: string) {
+    const termo = await this.termos.get(id);
+    this.bloqueioDesfazer(termo.status);
+    return {
+      contratacao: await this.contratacaoDoTermo(id, termo.id_contratacao),
+      zapsign: Boolean(termo.zapsign_token),
+    };
+  }
+
+  /**
+   * Desfaz o contrato que não chegou a começar, sem rescisão: exclui o documento na ZapSign (links param de
+   * funcionar), marca o termo como cancelado e desfaz a contratação (ContratacaoService.desfazerNo), tudo numa
+   * transação. A ZapSign vem antes; se ela recusar, nada muda. Repetir depois de uma falha no banco é seguro
+   * (documento que já não existe na ZapSign conta como excluído).
+   */
+  async desfazer(id: string, input: { idContratacao: number | null; motivo: string }) {
+    const termo = await this.termos.get(id);
+    this.bloqueioDesfazer(termo.status);
+    const contratacao = await this.contratacaoDoTermo(id, termo.id_contratacao);
+    if ((contratacao?.id_contratacao ?? null) !== (input.idContratacao ?? null)) {
+      throw new AppError(409, "CONTRATACAO_MUDOU", "A contratação ligada a este termo mudou. Recarregue a página e confira de novo.");
+    }
+    if (contratacao && !this.contratacoes) throw new AppError(500, "CONFIGURACAO", "Serviço de contratações indisponível.");
+    if (termo.zapsign_token) {
+      await excluirDocumentoZapSign({ apiUrl: this.config.ZAPSIGN_API_URL, apiToken: this.config.ZAPSIGN_API_TOKEN, token: termo.zapsign_token });
+    }
+    const motivo = input.motivo.trim();
+    const observacao = `Contratação desfeita pelo TCE (sem rescisão)${motivo ? `: ${motivo}` : "."}`.slice(0, 500);
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      const travado = await client.query<{ status: string }>("SELECT status FROM dna_work.termo_estagio WHERE id = $1 FOR UPDATE", [id]);
+      if (!travado.rows[0]) throw new AppError(404, "NAO_ENCONTRADO", "Termo não encontrado.");
+      this.bloqueioDesfazer(travado.rows[0].status);
+      if (contratacao && this.contratacoes) await this.contratacoes.desfazerNo(client, contratacao.id_contratacao, observacao);
+      await client.query(`
+        UPDATE dna_work.termo_estagio
+        SET status = 'cancelado', id_contratacao = coalesce(id_contratacao, $2), atualizado_em = now()
+        WHERE id = $1
+      `, [id, contratacao?.id_contratacao ?? null]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+    return { ...await this.termos.get(id), contratacao_desfeita: contratacao?.id_contratacao ?? null };
   }
 
   private async dadosTermo(id: string) {

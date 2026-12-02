@@ -331,6 +331,11 @@ export class ProcessoService {
     return this.repo.moverContratacao(db, idContratacao, idVaga, idEmpresa, observacao);
   }
 
+  /** Contratação desfeita antes de começar: o processo marcado como contratado nela passa para "desistente". */
+  async desfazerContratacao(db: Db, idContratacao: number, observacao: string) {
+    await this.repo.desfazerContratacao(db, idContratacao, observacao);
+  }
+
   async vincularContratacao(db: Db, input: { idProcesso?: string; idCandidato: string; idVaga: string; idContratacao: number }) {
     if (input.idProcesso) {
       const processo = await this.repo.findById(db, input.idProcesso);

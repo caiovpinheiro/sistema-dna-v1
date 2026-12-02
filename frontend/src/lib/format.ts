@@ -106,6 +106,7 @@ export const situacaoLabel: Record<string, string> = {
   fechada: "Fechada",
   ativa: "Ativa",
   indefinida: "Indefinida",
+  desfeita: "Desfeita",
   sem_vinculo: "Sem vínculo",
   ativo: "Ativo",
 };

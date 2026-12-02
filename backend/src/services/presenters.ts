@@ -114,9 +114,12 @@ export function presentVaga(row: VagaRow) {
   };
 }
 
-export function presentContratacao(row: ContratacaoRow, statusAtivo: number, statusEncerrado: number) {
+export function presentContratacao(row: ContratacaoRow, statusAtivo: number, statusEncerrado: number, statusDesfeito = 3) {
   const regime = classifyRegime(row.modalidade);
-  const situacao = row.status === statusAtivo ? "ativa" : row.status === statusEncerrado ? "encerrada" : "indefinida";
+  const situacao = row.status === statusAtivo ? "ativa"
+    : row.status === statusEncerrado ? "encerrada"
+      : row.status === statusDesfeito ? "desfeita"
+        : "indefinida";
   return {
     id_contratacao: row.id_contratacao,
     id_vaga: row.id_vaga,

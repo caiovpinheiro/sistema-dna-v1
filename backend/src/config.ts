@@ -22,6 +22,8 @@ const envSchema = z.object({
     .transform((value) => value === "true"),
   CONTRATACAO_STATUS_ATIVO: z.coerce.number().int().default(1),
   CONTRATACAO_STATUS_ENCERRADO: z.coerce.number().int().default(2),
+  /** Contratação desfeita antes de começar (sem rescisão). O código 3 não aparece em conratacaovaga no legado. */
+  CONTRATACAO_STATUS_DESFEITO: z.coerce.number().int().default(3),
   VAGA_STATUS_OCUPADA: z.coerce.number().int().default(1),
   VAGA_STATUS_ENCERRADA: z.coerce.number().int().default(2),
   VAGA_STATUS_BLOQUEADAS: z.string().default("2"),

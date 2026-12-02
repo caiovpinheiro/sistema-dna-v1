@@ -77,6 +77,7 @@ const badgeStyles: Record<string, string> = {
   enviado: "bg-amber-50 text-amber-800",
   recusado: "bg-rose-50 text-rose-700",
   cancelado: "bg-slate-100 text-slate-600",
+  desfeita: "bg-slate-100 text-slate-600",
 };
 
 export function Badge({ value, children }: { value?: string; children: ReactNode }) {

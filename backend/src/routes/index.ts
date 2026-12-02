@@ -593,6 +593,22 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   api.post("/api/v1/tce/:id/email-escola", {
     schema: { tags: ["termos"], params: z.object({ id: z.string().uuid() }) },
   }, async (request) => ok(await services.tce.enviarAssinaturaEscola(request.params.id)));
+  api.get("/api/v1/tce/:id/desfazer", {
+    schema: { tags: ["termos"], params: z.object({ id: z.string().uuid() }) },
+  }, async (request) => ok(await services.tce.previaDesfazer(request.params.id)));
+  api.post("/api/v1/tce/:id/desfazer", {
+    schema: {
+      tags: ["termos"],
+      params: z.object({ id: z.string().uuid() }),
+      body: z.object({
+        id_contratacao: z.number().int().positive().nullable(),
+        motivo: z.string().max(400).optional().default(""),
+      }),
+    },
+  }, async (request) => ok(await services.tce.desfazer(request.params.id, {
+    idContratacao: request.body.id_contratacao,
+    motivo: request.body.motivo,
+  })));
   api.get("/api/v1/emails", { schema: { tags: ["emails"] } }, async () => ok(await listarModelosEmail(db)));
   api.patch("/api/v1/emails/:id", {
     schema: {

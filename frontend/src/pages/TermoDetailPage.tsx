@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Download, ExternalLink, GraduationCap, Mail, Pencil, Printer, RefreshCw, Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, Check, Copy, Download, ExternalLink, GraduationCap, Mail, Pencil, Printer, RefreshCw, Send, Undo2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import { Alerta, CabecalhoPagina } from "@/components/pagina";
-import { Badge, Button, Card, Skeleton } from "@/components/ui";
+import { Badge, Button, Card, Skeleton, Textarea } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
-import { textoPlano } from "@/lib/format";
+import { dateBr, textoPlano } from "@/lib/format";
 
 type Signatario = { nome: string; email: string; status: string; url: string | null };
 type Termo = {
@@ -91,12 +92,103 @@ function BotaoPapel({ id, onErro }: { id: string; onErro: (mensagem: string) => 
   );
 }
 
+type PreviaDesfazer = {
+  contratacao: { id_contratacao: number; cargo: string | null; empresa: string | null; data_inicio: string | null } | null;
+  zapsign: boolean;
+};
+
+/**
+ * "Desfazer contrato": para quando o estagiário nem chegou a começar e o TCE não foi concluído. Mostra antes o que vai
+ * acontecer (contratação que será desfeita), pede um motivo opcional e confirma. Não gera rescisão.
+ */
+function ModalDesfazer({ id, onFechar, onFeito }: { id: string; onFechar: () => void; onFeito: (mensagem: string) => void }) {
+  const caixa = useRef<HTMLDivElement>(null);
+  const [motivo, setMotivo] = useState("");
+  const previa = useQuery({ queryKey: ["termo-desfazer", id], queryFn: () => api<PreviaDesfazer>(`/api/v1/tce/${id}/desfazer`), retry: false, gcTime: 0 });
+  const client = useQueryClient();
+  const desfazer = useMutation({
+    mutationFn: () => api(`/api/v1/tce/${id}/desfazer`, {
+      method: "POST",
+      body: JSON.stringify({ id_contratacao: previa.data?.data.contratacao?.id_contratacao ?? null, motivo }),
+    }),
+    onSuccess: async () => {
+      const contratacao = previa.data?.data.contratacao;
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["termo", id] }),
+        client.invalidateQueries({ queryKey: ["termos"] }),
+        client.invalidateQueries({ queryKey: ["contratacoes"] }),
+        client.invalidateQueries({ queryKey: ["contratacao"] }),
+      ]);
+      onFeito(contratacao
+        ? "Contrato desfeito: o TCE foi cancelado, os links de assinatura pararam de funcionar e a contratação ficou como desfeita, sem rescisão."
+        : "TCE cancelado e links de assinatura desativados. Não havia contratação ativa ligada a este termo.");
+    },
+  });
+  const podeFechar = useRef(onFechar);
+  podeFechar.current = desfazer.isPending ? () => undefined : onFechar;
+  useEffect(() => {
+    caixa.current?.querySelector<HTMLButtonElement>("button[data-cancelar]")?.focus();
+    const tecla = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") podeFechar.current(); };
+    window.addEventListener("keydown", tecla);
+    return () => window.removeEventListener("keydown", tecla);
+  }, []);
+  const dados = previa.data?.data;
+  const contratacao = dados?.contratacao;
+  const erro = previa.error ?? desfazer.error;
+  return createPortal(
+    <div className="fixed inset-0 z-[100] grid place-items-center bg-navy-950/40 p-4" role="alertdialog" aria-modal="true" aria-labelledby="desfazer-titulo"
+      onClick={(e) => { if (e.target === e.currentTarget && !desfazer.isPending) onFechar(); }}>
+      <div ref={caixa} className="grid w-full max-w-lg gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+        <div className="flex items-start gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-rose-50 text-rose-700"><AlertTriangle size={18} /></span>
+          <div className="grid gap-1">
+            <h2 id="desfazer-titulo" className="text-base font-bold text-navy-900">Desfazer contrato?</h2>
+            <p className="text-sm text-slate-600">Use quando o estagiário não chegou a começar e o TCE não foi concluído. Não gera rescisão.</p>
+          </div>
+        </div>
+        {previa.isLoading ? <Skeleton className="h-24" /> : null}
+        {dados ? (
+          <ul className="grid gap-1.5 rounded-lg bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+            <li>• O TCE fica <strong>cancelado</strong>{dados.zapsign ? " e os links de assinatura da ZapSign param de funcionar" : ""}.</li>
+            {contratacao ? (
+              <>
+                <li>
+                  • A contratação <strong>{contratacao.cargo || "sem cargo"}</strong>{contratacao.empresa ? ` em ${textoPlano(contratacao.empresa)}` : ""}
+                  {contratacao.data_inicio ? ` (início ${dateBr(contratacao.data_inicio)})` : ""} fica como <strong>desfeita</strong>, sem data de demissão e sem rescisão.
+                </li>
+                <li>• A vaga volta a ficar aberta se esta era a posição ocupada, e o processo seletivo vai para “desistente”.</li>
+              </>
+            ) : (
+              <li>• Não achamos contratação ativa ligada a este termo: só o TCE será cancelado.</li>
+            )}
+          </ul>
+        ) : null}
+        {dados ? (
+          <label className="grid gap-1 text-sm font-semibold text-slate-700">
+            Motivo (opcional)
+            <Textarea rows={2} maxLength={400} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ex.: desistiu antes de começar" />
+          </label>
+        ) : null}
+        {erro ? <Alerta>{erro instanceof ApiError ? erro.message : "Não foi possível desfazer o contrato."}</Alerta> : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" data-cancelar disabled={desfazer.isPending} onClick={onFechar}>Cancelar</Button>
+          <Button type="button" variant="danger" disabled={!dados || desfazer.isPending} onClick={() => desfazer.mutate()}>
+            <Undo2 size={16} /> {desfazer.isPending ? "Desfazendo…" : "Desfazer contrato"}
+          </Button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function TermoDetailPage() {
   const { id } = useParams();
   const client = useQueryClient();
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const [copiado, setCopiado] = useState("");
+  const [desfazendo, setDesfazendo] = useState(false);
   const query = useQuery({ queryKey: ["termo", id], queryFn: () => api<Termo>(`/api/v1/termos/${id}`) });
   const email = useMutation({
     mutationFn: () => api(`/api/v1/tce/${id}/email`, { method: "POST" }),
@@ -152,6 +244,13 @@ export function TermoDetailPage() {
     }
   }
   const gerado = data.status === "gerado";
+  const cancelado = data.status === "cancelado";
+  const podeDesfazer = data.status !== "assinado" && !cancelado;
+  const botaoDesfazer = podeDesfazer ? (
+    <Button type="button" variant="secondary" className="text-rose-700" onClick={() => { setAviso(""); setErro(""); setDesfazendo(true); }}>
+      <Undo2 size={16} /> Desfazer contrato
+    </Button>
+  ) : null;
   const assinaram = signers.filter((signer) => (signer.status ?? "").toLowerCase() === "signed").length;
   const mensagens = (
     <>
@@ -167,7 +266,7 @@ export function TermoDetailPage() {
         acoes={(
           <>
             {data.id_contratacao ? <Link to={`/contratacoes/${data.id_contratacao}`}><Button type="button" variant="secondary"><ExternalLink size={16} /> Abrir contratação</Button></Link> : null}
-            {data.status !== "assinado" ? <Link to={`/termos/${data.id}/editar`}><Button type="button" variant="secondary"><Pencil size={16} /> Editar dados</Button></Link> : null}
+            {podeDesfazer ? <Link to={`/termos/${data.id}/editar`}><Button type="button" variant="secondary"><Pencil size={16} /> Editar dados</Button></Link> : null}
           </>
         )}
       >
@@ -217,6 +316,10 @@ export function TermoDetailPage() {
               </div>
               <BotaoPapel id={data.id} onErro={setErro} />
             </div>
+            <div className="grid gap-2 border-t border-slate-100 pt-4">
+              <p className="text-sm text-slate-500">O estagiário não vai mais começar? Desfaça o contrato sem gerar rescisão.</p>
+              {botaoDesfazer}
+            </div>
           </Card>
         </div>
       ) : (
@@ -225,7 +328,7 @@ export function TermoDetailPage() {
             <div>
               <h2 className="text-[15px] font-bold text-navy-900">Assinaturas</h2>
               <p className="text-sm text-slate-500">
-                <span className="font-semibold tabular-nums text-slate-700">{assinaram} de {signers.length}</span> {assinaram === 1 ? "assinou" : "assinaram"}. Copie o link de quem ainda não assinou para mandar por outro canal.
+                <span className="font-semibold tabular-nums text-slate-700">{assinaram} de {signers.length}</span> {cancelado ? `${assinaram === 1 ? "tinha assinado" : "tinham assinado"} antes do cancelamento.` : `${assinaram === 1 ? "assinou" : "assinaram"}. Copie o link de quem ainda não assinou para mandar por outro canal.`}
               </p>
             </div>
             {data.arquivo_assinado ? (
@@ -241,7 +344,7 @@ export function TermoDetailPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <SituacaoSignatario status={signer.status} />
-                  {signer.url && data.status !== "assinado" ? (
+                  {signer.url && podeDesfazer ? (
                     <>
                       <button type="button" className="acao acao-cyan inline-flex items-center gap-1" onClick={() => void copiar(signer.url!)}>
                         {copiado === signer.url ? <><Check size={13} /> Link copiado</> : <><Copy size={13} /> Copiar link</>}
@@ -254,14 +357,28 @@ export function TermoDetailPage() {
             ))}
           </ul>
           {mensagens}
+          {cancelado ? (
+            <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
+              Termo cancelado: os links de assinatura não valem mais. Para um novo contrato, gere outro TCE.
+            </p>
+          ) : (
           <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
             <Button type="button" variant="secondary" disabled={assinatura.isPending} onClick={() => assinatura.mutate()}><RefreshCw size={16} /> {assinatura.isPending ? "Enviando…" : "Reenviar e-mails de assinatura"}</Button>
             <Button type="button" variant="secondary" disabled={escola.isPending} onClick={() => escola.mutate()}><GraduationCap size={16} /> {escola.isPending ? "Enviando…" : "Pedir assinatura da escola"}</Button>
             <Button type="button" variant="secondary" disabled={email.isPending} onClick={() => email.mutate()}><Mail size={16} /> {email.isPending ? "Enviando e-mail…" : "Enviar PDF por e-mail"}</Button>
             {data.status !== "assinado" ? <BotaoPapel id={data.id} onErro={setErro} /> : null}
+            {botaoDesfazer}
           </div>
+          )}
         </Card>
       )}
+      {desfazendo ? (
+        <ModalDesfazer
+          id={data.id}
+          onFechar={() => setDesfazendo(false)}
+          onFeito={(mensagem) => { setDesfazendo(false); setErro(""); setAviso(mensagem); }}
+        />
+      ) : null}
     </div>
   );
 }

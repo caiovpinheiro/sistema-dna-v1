@@ -152,6 +152,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   const contratacoes = new ContratacaoRepository();
   const processos = new ProcessoService(context.db, new ProcessoRepository(), vagas, candidatos, empresas);
   const termos = new TermoService(context.db, context.config);
+  const servicoContratacoes = new ContratacaoService(context.db, contratacoes, vagas, candidatos, context.config, context.capabilities, processos);
   const cargos = new CargoService(context.db, context.config);
   // Vagas abertas do cadastro -> public.vaga (triagem). Só Postgres.
   const vagasAbertas = new VagasAbertasSyncService(context.db, context.config, app.log);
@@ -159,12 +160,12 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
     candidatos: new CandidatoService(context.db, candidatos),
     empresas: new EmpresaService(context.db, empresas, { apiKey: context.config.GOOGLE_MAPS_API_KEY, log: app.log }),
     vagas: new VagaService(context.db, vagas, empresas, context.config, context.capabilities, () => vagasAbertas.alinhar("situacao")),
-    contratacoes: new ContratacaoService(context.db, contratacoes, vagas, candidatos, context.config, context.capabilities, processos),
+    contratacoes: servicoContratacoes,
     processos,
     dashboard: new DashboardService(context.db, contratacoes, context.config),
     metricas: new MetricasService(context.db),
     termos,
-    tce: new TceService(context.db, context.config, termos),
+    tce: new TceService(context.db, context.config, termos, servicoContratacoes),
     asaas: new AsaasService(context.db, context.config),
     regua: new ReguaService(context.db, context.config),
     acesso: new AcessoService(context.db, context.config),

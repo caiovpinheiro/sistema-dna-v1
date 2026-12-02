@@ -71,3 +71,17 @@ export async function consultarDocumentoZapSign(input: {
   if (!response.ok || !body?.token) return null;
   return body;
 }
+
+/**
+ * Exclui o documento na ZapSign: os links de assinatura param de funcionar. Documento que já não existe lá (404)
+ * conta como excluído. Sem token configurado, não faz nada (o termo nunca poderia ter sido enviado).
+ */
+export async function excluirDocumentoZapSign(input: { apiUrl: string; apiToken: string; token: string }): Promise<void> {
+  if (!input.apiToken || !input.token) return;
+  const url = `${input.apiUrl.replace(/\/$/, "")}/api/v1/docs/${encodeURIComponent(input.token)}/?api_token=${encodeURIComponent(input.apiToken)}`;
+  const response = await fetch(url, { method: "DELETE" });
+  if (response.ok || response.status === 404) return;
+  throw new AppError(502, "ZAPSIGN_RECUSOU", "A ZapSign não deixou cancelar o documento. Tente de novo em alguns minutos.", {
+    status: response.status,
+  });
+}

@@ -168,6 +168,7 @@ export class DashboardService {
         row,
         this.config.CONTRATACAO_STATUS_ATIVO,
         this.config.CONTRATACAO_STATUS_ENCERRADO,
+        this.config.CONTRATACAO_STATUS_DESFEITO,
       )),
     };
   }
@@ -190,7 +191,7 @@ export class DashboardService {
         (SELECT count(*)::int FROM dna_work.candidato c WHERE ${CADASTRO_CANDIDATO} >= $1::date AND ${CADASTRO_CANDIDATO} < $2::date) AS cadastrados,
         (SELECT count(*)::int FROM dna_work.vaga v WHERE ${CADASTRO_VAGA} >= $1::date AND ${CADASTRO_VAGA} < $2::date) AS vagas,
         (SELECT count(*)::int FROM dna_work.vaga v WHERE v.status = ${VAGA_ABERTA} AND ${CADASTRO_VAGA} >= $1::date AND ${CADASTRO_VAGA} < $2::date) AS abertas,
-        (SELECT count(*)::int FROM dna_work.conratacaovaga cv WHERE ${CONTRATACAO} >= $1::date AND ${CONTRATACAO} < $2::date) AS contratacoes,
+        (SELECT count(*)::int FROM dna_work.conratacaovaga cv WHERE ${CONTRATACAO} >= $1::date AND ${CONTRATACAO} < $2::date AND cv.status IS DISTINCT FROM ${Number(this.config.CONTRATACAO_STATUS_DESFEITO)}) AS contratacoes,
         (SELECT count(*)::int FROM dna_work.emcaminhamento e WHERE ${ENCAMINHAMENTO} >= $1::date AND ${ENCAMINHAMENTO} < $2::date) AS encaminhamentos,
         (SELECT count(*)::int FROM (
           SELECT v.id_empresa FROM dna_work.vaga v WHERE ${CADASTRO_VAGA} >= $1::date AND ${CADASTRO_VAGA} < $2::date

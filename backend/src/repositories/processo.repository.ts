@@ -149,6 +149,17 @@ export class ProcessoRepository {
     for (const processo of processos) await this.movimento(db, processo.id, "contratado", observacao);
   }
 
+  /** Contratação desfeita: os processos contratados nela vão para "desistente" (o id_contratacao fica, para o histórico). */
+  async desfazerContratacao(db: Db, idContratacao: number, observacao: string): Promise<void> {
+    const processos = await many<{ id: string }>(db, `
+      UPDATE dna_work.processo_seletivo
+      SET etapa = 'desistente'
+      WHERE id_contratacao = $1 AND etapa = 'contratado'
+      RETURNING id
+    `, [idContratacao]);
+    for (const processo of processos) await this.movimento(db, processo.id, "desistente", observacao);
+  }
+
   async vincular(db: Db, id: string, idContratacao: number): Promise<void> {
     await db.query(
       "UPDATE dna_work.processo_seletivo SET etapa = 'contratado', id_contratacao = $2 WHERE id = $1",

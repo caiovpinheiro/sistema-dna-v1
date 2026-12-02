@@ -1,6 +1,6 @@
 # Agente — Termos e documentos
 
-> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (sem o botão "Corrigir PDFs antigos" e a rota `refazer-pdfs`; TCE sem texto pela metade: jornada e outros campos longos quebram em 2 ou 3 linhas no Anexo I, endereços em 2 linhas na página 1 e a célula do aditivo em até 4 linhas)
+> Última revisão: 2026-12-02 (botão "Desfazer contrato": cancela o TCE na ZapSign e desfaz a contratação sem rescisão; chip "Cancelado" na lista); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (sem o botão "Corrigir PDFs antigos" e a rota `refazer-pdfs`; TCE sem texto pela metade: jornada e outros campos longos quebram em 2 ou 3 linhas no Anexo I, endereços em 2 linhas na página 1 e a célula do aditivo em até 4 linhas)
 
 ## Para que serve
 
@@ -59,6 +59,8 @@ Backend
 | POST | `/api/v1/tce/:id/email` | Manda o PDF anexo para estagiário, empresa e escola | `:450` → `enviarDocumento` |
 | POST | `/api/v1/tce/:id/email-assinatura` | Reenvia e-mails com link de assinatura | `:453` → `enviarAssinaturas` |
 | POST | `/api/v1/tce/:id/email-escola` | Pede assinatura (manual) à escola, cópia para documentos@ | `:456` → `enviarAssinaturaEscola` |
+| GET | `/api/v1/tce/:id/desfazer` | Prévia do "Desfazer contrato": `{ contratacao: { id_contratacao, cargo, empresa, data_inicio } \| null, zapsign }`. Não grava nada | `routes/index.ts` → `TceService.previaDesfazer` |
+| POST | `/api/v1/tce/:id/desfazer` | Corpo `{ id_contratacao: number \| null, motivo? }` (o `id_contratacao` da prévia). Exclui o documento na ZapSign, marca o termo `cancelado` e desfaz a contratação, sem rescisão | `routes/index.ts` → `TceService.desfazer` → `ContratacaoService.desfazerNo` |
 | POST | `/api/v1/termos/documentos` | Gera e devolve o arquivo (docx ou PDF) para download | `:332` → `gerarDocumento` / `buildRescisaoMedioPdf` |
 | GET | `/api/v1/termos/rescisao-medio?q=` | Busca estagiários de ensino médio (máx. 20) | `:326` → `TermoService.estagiariosMedio` |
 | GET | `/api/v1/termos/rescisao-medio/:id` | Dados de uma contratação para preencher a rescisão | `:329` → `TermoService.estagiarioMedio` |
@@ -111,6 +113,12 @@ TCE (`tce.service.ts`):
   - Os tamanhos ficam em variáveis do módulo (`tamanhosDoTce`, `alturaDoPlano`) calculadas e usadas sem `await` no meio; não colocar `await` entre o cálculo e o `doc.save()`.
 - **Assinatura em papel** (`pdfParaPapel`): é uma opção a mais, ao lado da ZapSign, e não muda nada do fluxo digital. Pega o PDF guardado do TCE e, na hora, acrescenta na página 6 (assinaturas), embaixo de cada linha, o nome em negrito, o documento (CNPJ da concedente, CPF do estagiário e do responsável, CNPJ/INEP da escola) e "Data: ____/____/________"; nome longo diminui até 6 pt e depois é cortado com "...". Responsável legal só aparece se `nome_responsavel` estiver preenchido. Também cobre de branco o rodapé "ZapSign … Documento assinado eletronicamente" que vem desenhado no próprio `templates/tce.pdf` (página 8): o texto continua no arquivo, só não aparece impresso. Não grava arquivo, não muda o status nem os signatários; o botão aparece com status `gerado` e, depois de enviado, enquanto não está `assinado`. As posições (`PAGINA_ASSINATURAS`, `COLUNAS`, `BASE_LINHA_*`) valem para o modelo atual: trocar o `tce.pdf` exige conferir de novo.
 - Não há botão para refazer os PDFs antigos (existiu "Corrigir PDFs antigos" e foi retirado): um TCE gerado antes de uma mudança de layout só muda se for editado e salvo de novo.
+- **Desfazer contrato** (`TceService.desfazer`; botão "Desfazer contrato" no painel do TCE gerado e na linha de botões do TCE enviado, só quando o status não é `assinado` nem `cancelado`): para quando o estagiário não chegou a começar e o TCE não foi concluído (ex.: escola não assinou). Não gera rescisão.
+  - O modal (`ModalDesfazer` em `TermoDetailPage.tsx`) chama primeiro a prévia e mostra a contratação que será desfeita; motivo opcional (até 400 letras) vai para o movimento do processo seletivo.
+  - Contratação do termo (`contratacaoDoTermo`): a de `termo_estagio.id_contratacao`, se ativa; se o termo não tiver (gerado a partir do candidato), o candidato vem de `candidato_documentos.tce_id` ou do CPF do payload e vale a contratação ativa dele na empresa do termo (`public.tces.empresa_id`); se não houver nessa empresa, a única contratação ativa dele; senão nenhuma (só cancela o termo).
+  - O POST refaz essa busca e recusa (409 `CONTRATACAO_MUDOU`) se não bater com o `id_contratacao` da prévia. Termo `assinado` → 409 `TERMO_ASSINADO` (use a rescisão); já `cancelado` → 409 `TERMO_CANCELADO`.
+  - Ordem: com `zapsign_token`, `excluirDocumentoZapSign` (DELETE `/api/v1/docs/{token}/`; 404 conta como excluído) vem antes; se a ZapSign recusar → 502 `ZAPSIGN_RECUSOU` e nada muda. Depois, numa transação: `ContratacaoService.desfazerNo` (ver agente de Contratações) e `termo_estagio.status = 'cancelado'`, ligando o termo à contratação desfeita (`id_contratacao`) quando estava vazio. Repetir depois de uma falha no banco é seguro.
+  - Termo cancelado: some "Editar dados", os links de assinatura e os botões de reenvio; aparece o aviso de termo cancelado. A lista ganhou o chip "Cancelado".
 - Excluir: apaga `public.tces`, `dna_work.termo_estagio` (transação) e o PDF. Não cancela nada na ZapSign.
 - Webhook (`termo.service.ts:32-40, 77-92`): `refus` → `recusado`; `cancel`/`delet` → `cancelado`; `signed` ou todos assinados → `assinado`; senão `enviado`. Guarda `signed_file` em `arquivo_assinado`.
 - Documentos do candidato (`routes/index.ts:892-904`): candidato escolhido na tela → o da contratação → o do mesmo CPF. Falha só vai para o log; o TCE é salvo mesmo assim.
@@ -134,12 +142,13 @@ Gerar documento:
 - `/api/v1/tce/*` exige `termos` ou `termos-gerar`; `/api/v1/termos/*` aceita também `termos-documento`. "Gerar documento" chama `/api/v1/empresas`, que exige a página `empresas` (`backend/src/lib/paginas.ts`).
 - Os nomes dos modelos de e-mail são buscados por texto exato em `emailsvinculo.descricao`; renomear na tela de E-mails quebra o envio (404 `MODELO_NAO_ENCONTRADO`).
 - Os textos dos avisos citam remetentes fixos ("documentos@dnawork.ai", "contratos@dnawork.ai") no frontend; o remetente real vem do banco/variável.
-- O filtro da lista não tem chip para `cancelado`, e a coluna "Gerado em" mostra `criado_em` (não a data de envio).
+- A coluna "Gerado em" mostra `criado_em` (não a data de envio).
 - A contagem "X de Y assinaram" da lista e da ficha depende de `signatarios[].status = "signed"` gravado pelo webhook; antes do envio o status é `pendente` e a lista mostra "Ainda não enviado".
 - `GerarDocumentoPage` não tem mais o `<select aria-label="Documento">`: a troca de documento é pelos chips (mesma função `trocarModelo`).
 
 ## Como testar
 
 - Tela: `/termos/gerar` → escolher empresa, buscar candidato e escola, escolher a vaga no bloco 5 (confere jornada, bolsa, benefícios, plano e, sem empresa escolhida, a concedente), conferir carga horária 6/30 só leitura, gerar; conferir o PDF em `/termos/:id`; editar em `/termos/:id/editar`; excluir em `/termos`. Abrir uma contratação de estágio e clicar "Gerar TCE" para testar o pré-preenchimento. Em `/termos/:id`, clicar "Baixar para assinar em papel" e conferir a página 6 (nome, documento e data de cada parte) e que a página 8 não tem o rodapé da ZapSign. Em `/termos/documentos`, gerar contrato, adesão e rescisão do médio e abrir os arquivos. Envio real só com ZapSign/Mailjet configurados.
+- Desfazer contrato: em `/termos/:id` de um TCE enviado e não assinado por todos, clicar "Desfazer contrato", conferir a contratação no modal e confirmar; o termo fica "Cancelado", a contratação aparece como "Desfeita" em `/contratacoes?status=3` e a vaga volta a aberta. Teste: `backend/test/tce-desfazer.test.ts` (Postgres embutido; não roda como root).
 - Testes: `backend/test/tce-candidato.test.ts` (pré-preenchimento, término do estágio, carga horária fixa e vaga → campos do Anexo I), `backend/test/documento-contrato.test.ts` (contrato e adesão .docx), `backend/test/rescisao-medio.test.ts` (cláusulas e PDF da rescisão do médio), `backend/test/tce-pdf-caber.test.ts` (letra que diminui para caber, quadro do plano que cresce, aditivo sem "horas horas", jornada longa em 2 ou 3 linhas sem perder nenhuma palavra e corte com "..." só no extremo; a parte que lê o PDF usa `pdftotext` do poppler e é pulada sem ele. O `pdftotext` 4.00 do xpdf, que vem com o Git para Windows, sai com código 99 em `-v` e conta como ausente), `backend/test/tce-papel.test.ts` (nomes e documentos das partes, página de assinaturas e rodapé da ZapSign coberto; usa `pdftotext`/`pdftoppm` do poppler e é pulado sem eles). Não há teste para gerar/enviar TCE nem para o webhook (não encontrado).
 - Comandos: `npm run lint -w frontend`, `npm run lint -w backend`, `npm test -w backend`, `npm run agentes:conferir`.

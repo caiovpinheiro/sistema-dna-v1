@@ -96,7 +96,7 @@ export class ContratacaoService {
   }
 
   private present(row: NonNullable<Awaited<ReturnType<ContratacaoRepository["findById"]>>>) {
-    return presentContratacao(row, this.config.CONTRATACAO_STATUS_ATIVO, this.config.CONTRATACAO_STATUS_ENCERRADO);
+    return presentContratacao(row, this.config.CONTRATACAO_STATUS_ATIVO, this.config.CONTRATACAO_STATUS_ENCERRADO, this.config.CONTRATACAO_STATUS_DESFEITO);
   }
 
   async list(query: ContratacaoListQuery) {
@@ -473,6 +473,36 @@ export class ContratacaoService {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * Desfaz uma contratação que não chegou a começar (ex.: o estagiário desistiu antes do início e o TCE não foi
+   * concluído). Não é demissão: não grava data de demissão nem rescisão. A contratação fica com o status "desfeita",
+   * o colaborador fica inativo, o processo seletivo vai para "desistente" e a vaga volta a ficar aberta se tinha sido
+   * marcada como contratada e agora tem posição livre. Roda dentro da transação de quem chama.
+   */
+  async desfazerNo(client: PoolClient, id: number, observacao: string) {
+    this.ensureReady();
+    const current = await this.repo.lockById(client, id);
+    if (!current) throw new AppError(404, "CONTRATACAO_NAO_ENCONTRADA", "Contratação não encontrada.");
+    if (current.status !== this.config.CONTRATACAO_STATUS_ATIVO || current.data_demicao) {
+      throw new AppError(409, "CONTRATACAO_NAO_ATIVA", "Só dá para desfazer uma contratação ativa.");
+    }
+    const vaga = current.id_vaga ? await this.vagas.lockById(client, current.id_vaga) : null;
+    await client.query("UPDATE dna_work.conratacaovaga SET status = $2 WHERE id_contratacao = $1", [id, this.config.CONTRATACAO_STATUS_DESFEITO]);
+    await this.repo.encerrarColaborador(client, id, this.config.COLABORADOR_STATUS_INATIVO);
+    if (current.id_candidato) {
+      const other = await this.repo.findOtherActive(client, current.id_candidato, this.config.CONTRATACAO_STATUS_ATIVO);
+      if (!other) await this.repo.atualizarFlagCandidato(client, current.id_candidato, null, false, legacyToday());
+    }
+    await this.processos.desfazerContratacao(client, id, observacao);
+    if (vaga && CODIGOS_POR_STATUS.contratada.includes(Number(vaga.status))) {
+      const restantes = await this.repo.countActiveByVaga(client, vaga.id_vaga, this.config.CONTRATACAO_STATUS_ATIVO);
+      if (restantes.total < (vaga.quantidade_posicoes ?? 1)) {
+        await this.vagas.setStatus(client, vaga.id_vaga, CODIGOS_POR_STATUS.aberta[0]);
+      }
+    }
+    return this.present((await this.repo.findById(client, id))!);
   }
 
   /** Monta e grava o documento de rescisão (usado ao demitir e ao editar). */
