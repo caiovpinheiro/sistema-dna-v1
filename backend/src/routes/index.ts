@@ -856,6 +856,8 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       itens: z.array(itemRelatorio).max(400).optional(),
       /** Relatório da matriz com as filiais cobradas por ela (cobrança "Faturamento M/AAAA consolidado …"). Só com uma empresa. */
       consolidado: z.boolean().optional(),
+      /** `relatorio`: só o e-mail do relatório, sem boleto (o boleto no Asaas já emite a nota). Padrão `boleto`. */
+      modo: z.enum(["relatorio", "boleto"]).optional(),
     }) },
   }, async (request) => {
     let ids = request.body.empresas ?? [];
@@ -883,7 +885,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
         }
       : null;
     const consolidado = Boolean(request.body.consolidado) && ids.length === 1;
-    return ok(await legado.enviarRelatorios(config, ids, request.body.mes, request.body.ano, (input) => services.asaas.boletoDoFaturamento(input), ajuste, consolidado));
+    return ok(await legado.enviarRelatorios(config, ids, request.body.mes, request.body.ano, (input) => services.asaas.boletoDoFaturamento(input), ajuste, consolidado, request.body.modo ?? "boleto"));
   });
   api.get("/api/v1/procfy/excel", {
     schema: { tags: ["procfy"], querystring: z.object({ de: z.string().optional(), ate: z.string().optional(), status: z.string().optional(), tipoData: z.string().optional(), sistema: z.string().optional() }) },

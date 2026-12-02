@@ -309,10 +309,16 @@ export function GerarFaturamentoPage() {
   const result = useQuery({
     // "rodada" muda a cada Pesquisar: a mesma busca repetida também recarrega.
     queryKey: ["faturamento", busca, pagina, rodada],
-    queryFn: () => api<{ matriz: Array<{ razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null; status: string }>; itens: Array<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; tipo: string | null; datafechamento: string | null; itens: number; valor: number | null; status: string; envio: string | null; editado?: boolean }> }>(`/api/v1/faturamento?${new URLSearchParams({ ...busca, page: String(pagina), pageSize: String(TAMANHO) })}`),
+    queryFn: () => api<{ matriz: Array<{ razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null; status: string }>; itens: Array<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; tipo: string | null; datafechamento: string | null; itens: number; valor: number | null; status: string; envio: string | null; envio_boleto?: string | null; editado?: boolean }> }>(`/api/v1/faturamento?${new URLSearchParams({ ...busca, page: String(pagina), pageSize: String(TAMANHO) })}`),
   });
   const [previa, setPrevia] = useState(false);
-  async function enviarLote(ids: string[]) {
+  /** `relatorio`: só o e-mail do relatório, para a empresa conferir. `boleto`: gera o boleto no Asaas (que emite a nota) e envia. */
+  async function enviarLote(ids: string[], modo: "relatorio" | "boleto") {
+    if (modo === "boleto" && !(await confirmar({
+      titulo: `Gerar ${ids.length === 1 ? "o boleto" : `${ids.length} boletos`}?`,
+      mensagem: "Cria o boleto no Asaas, o que já emite a nota fiscal, e envia o e-mail com o relatório e o boleto. Confira o relatório antes: depois disso, mudar o valor exige cancelar a nota.",
+      confirmar: "Gerar boleto e nota",
+    }))) return;
     setProgresso({ feito: 0, total: ids.length });
     setAviso("");
     let enviados = 0;
@@ -324,7 +330,7 @@ export function GerarFaturamentoPage() {
       try {
         const resposta = await api<{ enviados: number; boletos?: number; pulados?: number; falhas: Array<{ empresa: string | null; motivo: string }> }>("/api/v1/faturamento/relatorios", {
           method: "POST",
-          body: JSON.stringify({ empresas: [id], mes: busca.mes, ano: busca.ano }),
+          body: JSON.stringify({ empresas: [id], mes: busca.mes, ano: busca.ano, modo }),
         });
         enviados += resposta.data.enviados;
         boletos += resposta.data.boletos ?? 0;
@@ -340,13 +346,23 @@ export function GerarFaturamentoPage() {
     setProgresso(null);
     if (enviados > 0) setMarcadas([]);
     const porque = [...motivos].slice(0, 3).join(" ");
-    const avisoPulados = pulados ? ` ${pulados} já tinham relatório neste mês e não foram enviados de novo.` : "";
+    if (modo === "relatorio") {
+      const jaTinham = pulados ? ` ${pulados} já tinham relatório ou boleto enviado neste mês e não receberam de novo.` : "";
+      setAviso(enviados > 0
+        ? `${enviados} relatório(s) enviado(s) sem boleto.${jaTinham}${falhas ? ` ${falhas} não saíram. ${porque}` : " Depois de conferido, use \"Gerar boleto e nota\"."}`
+        : pulados > 0 && falhas === 0
+          ? `Nenhum relatório novo.${jaTinham}`
+          : `Nenhum relatório foi enviado. ${porque}`);
+      await client.invalidateQueries({ queryKey: ["faturamento"] });
+      return;
+    }
+    const avisoPulados = pulados ? ` ${pulados} já tinham boleto enviado neste mês e não receberam de novo.` : "";
     setAviso(enviados > 0
       ? `${enviados} relatório(s) e boleto(s) enviado(s).${avisoPulados}${falhas ? ` ${falhas} não saíram. ${porque}` : " As cobranças estão em Contas a receber."}`
       : boletos > 0
         ? `${boletos} boleto(s) já estão em Contas a receber. O e-mail não saiu.${avisoPulados} ${porque}`
         : pulados > 0 && falhas === 0
-          ? `Nenhuma cobrança nova. ${pulados} já tinham relatório neste mês.`
+          ? `Nenhuma cobrança nova. ${pulados} já tinham boleto enviado neste mês.`
           : `Nenhuma cobrança foi gerada. ${porque || "O envio falhou antes de criar o boleto."}`);
     await client.invalidateQueries({ queryKey: ["faturamento"] });
   }
@@ -378,7 +394,7 @@ export function GerarFaturamentoPage() {
       {modalConfirmacao}
       <CabecalhoPagina
         titulo="Gerar faturamento"
-        descricao="Calcula quanto cada empresa deve no mês e envia o relatório com o boleto do Asaas."
+        descricao="Calcula quanto cada empresa deve no mês. Envie primeiro o relatório para conferir; depois gere o boleto, que já emite a nota fiscal no Asaas."
         acoes={(
           <Button type="button" variant="secondary" onClick={() => setPrevia(true)}><Receipt size={16} /> Gerar boletos do mês</Button>
         )}
@@ -444,7 +460,8 @@ export function GerarFaturamentoPage() {
         {marcadas.length > 0 ? (
           <>
             <span className="text-sm text-slate-500"><span className="font-bold tabular-nums text-navy-900">{marcadas.length}</span> {marcadas.length === 1 ? "selecionada" : "selecionadas"}</span>
-            <Button type="button" disabled={Boolean(progresso)} onClick={() => enviarLote(marcadas)}><Send size={16} /> Enviar relatório e boleto</Button>
+            <Button type="button" variant="secondary" disabled={Boolean(progresso)} onClick={() => void enviarLote(marcadas, "relatorio")}><Send size={16} /> Enviar relatório</Button>
+            <Button type="button" disabled={Boolean(progresso)} onClick={() => void enviarLote(marcadas, "boleto")}><Receipt size={16} /> Gerar boleto e nota</Button>
           </>
         ) : null}
       </div>
@@ -455,7 +472,7 @@ export function GerarFaturamentoPage() {
         <Alerta>{erroDe(result.error, "Não foi possível carregar o faturamento.")}</Alerta>
       ) : itens.length ? (
         <Card className="overflow-x-auto p-0">
-          <table className="data-table min-w-[1040px]">
+          <table className="data-table min-w-[1140px]">
             <thead>
               <tr>
                 <th className="w-px">
@@ -472,6 +489,7 @@ export function GerarFaturamentoPage() {
                 <th className="text-right">A faturar</th>
                 <th>Situação</th>
                 <th>Relatório enviado</th>
+                <th>Boleto</th>
                 <th><span className="sr-only">Ações</span></th>
               </tr>
             </thead>
@@ -492,6 +510,7 @@ export function GerarFaturamentoPage() {
                     </td>
                     <td><SeloStatus status={item.status} /></td>
                     <td className="whitespace-nowrap tabular-nums text-slate-600">{item.envio ? dateBr(item.envio) : <span className="text-slate-400">Não enviado</span>}</td>
+                    <td className="whitespace-nowrap tabular-nums text-slate-600">{item.envio_boleto ? dateBr(item.envio_boleto) : <span className="text-slate-400">Não gerado</span>}</td>
                     <td className="w-px whitespace-nowrap text-right">
                       <button type="button" className="acao acao-cyan inline-flex items-center gap-1" onClick={() => setAberta(item.id_empresa)}><FileText size={13} /> Relatório</button>
                     </td>
@@ -507,7 +526,7 @@ export function GerarFaturamentoPage() {
       ) : (
         <Empty title="Nenhuma empresa a faturar neste mês" text="As empresas com contratação ativa e valor de contrato aparecem aqui quando houver o que faturar." />
       )}
-      {aberta ? <RelatorioEmpresaPainel empresaId={aberta} mes={busca.mes} ano={busca.ano} onClose={() => setAberta(null)} /> : null}
+      {aberta ? <RelatorioEmpresaPainel empresaId={aberta} mes={busca.mes} ano={busca.ano} emDuasEtapas onClose={() => setAberta(null)} /> : null}
       {previa ? (
         <PreviaBoletos mes={busca.mes} ano={busca.ano} onClose={() => setPrevia(false)} onGerado={async (mensagem) => {
           setPrevia(false);

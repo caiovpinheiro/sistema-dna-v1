@@ -26,6 +26,20 @@
       "runtimeArgs": ["run", "dev", "-w", "frontend", "--", "--port", "5174", "--strictPort"],
       "env": { "API_PROXY_PORT": "3334" },
       "port": 5174
+    },
+    {
+      "name": "api-local",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "backend"],
+      "env": { "PORT": "3336", "CORS_ORIGIN": "http://localhost:5175", "ASAAS_API_KEY": "", "MAILJET_API_KEY": "", "MAILJET_SECRET_KEY": "", "REGUA_ENVIO_REAL": "0", "REGUA_AGENDA": "0" },
+      "port": 3336
+    },
+    {
+      "name": "web-local",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "-w", "frontend", "--", "--port", "5175", "--strictPort"],
+      "env": { "API_PROXY_PORT": "3336" },
+      "port": 5175
     }
   ]
 }

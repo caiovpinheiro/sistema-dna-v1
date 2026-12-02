@@ -125,6 +125,60 @@ function vencimentoDia10(ano: string, mes: string) {
   return `${seguinte.ano}-${String(seguinte.mes).padStart(2, "0")}-10`;
 }
 
+/** `relatorio`: só o e-mail do relatório (sem Asaas). `boleto`: gera o boleto (e a nota) e envia relatório e boleto. */
+export type ModoEnvio = "relatorio" | "boleto";
+
+/** Texto de `cobranca_email` do envio só do relatório; os outros envios do mês contam como boleto enviado. */
+export const TEXTO_SO_RELATORIO = "Relatório (sem boleto)";
+
+/** Corpo do e-mail do faturamento: a tabela do relatório e, quando há, o vencimento e o link do boleto. */
+export function emailDoRelatorio(input: {
+  empresa: string | null;
+  mes: string;
+  ano: string;
+  itens: ItemRelatorio[];
+  total: number;
+  boleto: { url: string | null; vencimento: string } | null;
+}) {
+  const celula = "padding:6px 8px;border-bottom:1px solid #e5e7eb";
+  const comUnidade = input.itens.some((linha) => linha.unidade);
+  const corpo = input.itens.map((linha) => `
+          <tr>
+            ${comUnidade ? `<td style="${celula}">${textoHtml(linha.unidade ?? "")}</td>` : ""}
+            <td style="${celula}">${textoHtml(linha.nome ?? "")}</td>
+            <td style="${celula}">${textoHtml(linha.cargo ?? "")}</td>
+            <td style="${celula}">${textoHtml(linha.modalidade ?? "")}</td>
+            <td style="${celula}">${textoHtml(linha.situacao)}</td>
+            <td style="${celula}">R$ ${linha.valor.toFixed(2).replace(".", ",")}</td>
+          </tr>
+        `).join("");
+  const competencia = `${textoHtml(input.mes)}/${textoHtml(input.ano)}`;
+  const abertura = input.boleto
+    ? `<p>Segue o relatório de faturamento de ${competencia} e o boleto para pagamento.</p>`
+    : `<p>Segue o relatório de faturamento de ${competencia} para conferência. O boleto será enviado em seguida. Se algo não estiver correto, responda este e-mail.</p>`;
+  const rodape = input.boleto
+    ? `<p><strong>Total: R$ ${input.total.toFixed(2).replace(".", ",")}</strong><br>Vencimento: ${input.boleto.vencimento.split("-").reverse().join("/")}</p>
+          <p><a href="${textoHtml(input.boleto.url ?? "")}">Abrir boleto</a></p>`
+    : `<p><strong>Total: R$ ${input.total.toFixed(2).replace(".", ",")}</strong></p>`;
+  return `
+          <p>Prezado(a) ${textoHtml(input.empresa ?? "Empresa")},</p>
+          ${abertura}
+          <table style="border-collapse:collapse;width:100%;max-width:720px">
+            <tr>
+              ${comUnidade ? `<td style="padding:6px 8px;font-weight:bold">Unidade</td>` : ""}
+              <td style="padding:6px 8px;font-weight:bold">Candidato</td>
+              <td style="padding:6px 8px;font-weight:bold">Cargo</td>
+              <td style="padding:6px 8px;font-weight:bold">Modalidade</td>
+              <td style="padding:6px 8px;font-weight:bold">Situação</td>
+              <td style="padding:6px 8px;font-weight:bold">Valor</td>
+            </tr>
+            ${corpo}
+          </table>
+          ${rodape}
+          <p>Atenciosamente,<br>Financeiro<br>DNA Work</p>
+        `;
+}
+
 export class LegadoService {
   constructor(private readonly db: Db) {}
 
@@ -203,14 +257,17 @@ export class LegadoService {
       WHERE ltrim(mes::text, '0') = ltrim($1, '0') AND ano::text = $2 AND id_empresa::text = ANY($3::text[])
       GROUP BY id_empresa
     `, [mes, ano, todosIds]) : [];
-    const envios = ids.length ? await many<{ id_empresa: string; data: string | null }>(this.db, `
-      SELECT DISTINCT ON (id_empresa) id_empresa::text AS id_empresa, data::text AS data
+    // Último envio do mês, separado em "só o relatório" e "com o boleto" (este também vale como relatório enviado).
+    const envios = ids.length ? await many<{ id_empresa: string; relatorio: string | null; boleto: string | null }>(this.db, `
+      SELECT id_empresa::text AS id_empresa,
+             (array_agg(data::text ORDER BY id DESC))[1] AS relatorio,
+             (array_agg(data::text ORDER BY id DESC) FILTER (WHERE coalesce(texto, '') NOT LIKE $4))[1] AS boleto
       FROM dna_work.cobranca_email
       WHERE ano::text = $1 AND ltrim(mes::text, '0') = ltrim($2, '0') AND id_empresa::text = ANY($3::text[])
-      ORDER BY id_empresa, id DESC
-    `, [ano, mes, ids]) : [];
+      GROUP BY id_empresa
+    `, [ano, mes, ids, `${TEXTO_SO_RELATORIO}%`]) : [];
     const faturaPorEmpresa = new Map(faturas.map((item) => [item.id_empresa, item]));
-    const envioPorEmpresa = new Map(envios.map((item) => [item.id_empresa, item.data]));
+    const envioPorEmpresa = new Map(envios.map((item) => [item.id_empresa, item]));
     // Relatório salvo sem enviar vale na frente do calculado (linhas e total).
     const editados = await this.relatoriosEditados(ids, mes, ano);
     for (const item of empresas) {
@@ -231,7 +288,8 @@ export class LegadoService {
         itens: item.itens,
         valor: Number(item.valor),
         status: statusFatura(fatura?.status_fatura ?? null),
-        envio: envioPorEmpresa.get(item.id_empresa) ?? null,
+        envio: envioPorEmpresa.get(item.id_empresa)?.relatorio ?? null,
+        envio_boleto: envioPorEmpresa.get(item.id_empresa)?.boleto ?? null,
       };
     });
     const matrizBase = matrizesFora.length ? await many<{ id_empresa: string; razao_social: string | null; nome_fantasia: string | null; cnpj: string | null; datafechamento: string | null }>(this.db, `
@@ -424,6 +482,12 @@ export class LegadoService {
     return notasSugeridas(valor, partes);
   }
 
+  /**
+   * Envio do faturamento em dois passos (a criação do boleto no Asaas já emite a nota fiscal):
+   * - `relatorio`: só o e-mail com o relatório para a empresa conferir. Não toca no Asaas.
+   * - `boleto`: cria (ou reaproveita) o boleto do mês, o que emite a nota, e envia o e-mail com o relatório e o boleto.
+   * `cobranca_email` guarda os dois envios; o do relatório sozinho tem o texto `Relatório (sem boleto) M/AAAA`.
+   */
   async enviarRelatorios(
     config: AppConfig,
     ids: string[],
@@ -432,6 +496,7 @@ export class LegadoService {
     boleto: (input: { idEmpresa: string; valor: number; vencimento: string; descricao: string; itens?: ItemRelatorio[] }) => Promise<{ url: string | null; vencimento: string }>,
     ajuste?: { idEmpresa: string; itens: Array<{ nome: string | null; cargo: string | null; modalidade: string | null; inicio?: string | null; situacao: string; valor: number; unidade?: string | null }> } | null,
     consolidado = false,
+    modo: ModoEnvio = "boleto",
   ) {
     const enviados: string[] = [];
     const boletos: string[] = [];
@@ -468,92 +533,64 @@ export class LegadoService {
         falhas.push({ empresa: relatorio.empresa, motivo: "Não há valor a cobrar neste mês." });
         continue;
       }
-      const jaEnviado = await one<{ data: string }>(this.db, `
-        SELECT data::text AS data
-        FROM dna_work.cobranca_email
-        WHERE id_empresa::text = $1
-          AND ano::text = $2
-          AND ltrim(coalesce(mes::text, ''), '0') = ltrim($3, '0')
-        ORDER BY id DESC
-        LIMIT 1
-      `, [id, ano, mes]);
-      if (jaEnviado) {
+      // Relatório sozinho: não repete se já foi qualquer envio no mês. Boleto: não repete se o boleto já foi enviado.
+      if (await this.jaEnviado(id, mes, ano, modo)) {
         pulados.push(relatorio.empresa || id);
         continue;
       }
       try {
-        const vencimento = vencimentoDia10(ano, mes);
-        const cobranca = await boleto({ idEmpresa: id, valor: relatorio.total, vencimento, descricao, itens: relatorio.itens });
-        if (!cobranca.url) {
-          falhas.push({ empresa: relatorio.empresa, motivo: "O Asaas não devolveu o link do boleto." });
-          continue;
+        let cobranca: { url: string | null; vencimento: string } | null = null;
+        if (modo === "boleto") {
+          cobranca = await boleto({ idEmpresa: id, valor: relatorio.total, vencimento: vencimentoDia10(ano, mes), descricao, itens: relatorio.itens });
+          if (!cobranca.url) {
+            falhas.push({ empresa: relatorio.empresa, motivo: "O Asaas não devolveu o link do boleto." });
+            continue;
+          }
+          boletos.push(relatorio.empresa || id);
         }
-        boletos.push(relatorio.empresa || id);
         if (!mailjetPronto) {
-          falhas.push({ empresa: relatorio.empresa, motivo: "Boleto gerado. Falta MAILJET_API_KEY e MAILJET_SECRET_KEY no servidor para enviar o e-mail." });
+          falhas.push({ empresa: relatorio.empresa, motivo: `${cobranca ? "Boleto gerado. " : ""}Falta MAILJET_API_KEY e MAILJET_SECRET_KEY no servidor para enviar o e-mail.` });
           continue;
         }
-        const repetido = await one<{ data: string }>(this.db, `
-          SELECT data::text AS data
-          FROM dna_work.cobranca_email
-          WHERE id_empresa::text = $1
-            AND ano::text = $2
-            AND ltrim(coalesce(mes::text, ''), '0') = ltrim($3, '0')
-          LIMIT 1
-        `, [id, ano, mes]);
-        if (repetido) {
+        if (await this.jaEnviado(id, mes, ano, modo)) {
           pulados.push(relatorio.empresa || id);
           continue;
         }
-        const comUnidade = relatorio.itens.some((linha) => linha.unidade);
-        const corpo = relatorio.itens.map((linha) => `
-          <tr>
-            ${comUnidade ? `<td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${textoHtml(linha.unidade ?? "")}</td>` : ""}
-            <td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${textoHtml(linha.nome ?? "")}</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${textoHtml(linha.cargo ?? "")}</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${textoHtml(linha.modalidade ?? "")}</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">${textoHtml(linha.situacao)}</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #e5e7eb">R$ ${linha.valor.toFixed(2).replace(".", ",")}</td>
-          </tr>
-        `).join("");
-        const html = `
-          <p>Prezado(a) ${textoHtml(relatorio.empresa ?? "Empresa")},</p>
-          <p>Segue o relatório de faturamento de ${textoHtml(mes)}/${textoHtml(ano)} e o boleto para pagamento.</p>
-          <table style="border-collapse:collapse;width:100%;max-width:720px">
-            <tr>
-              ${comUnidade ? `<td style="padding:6px 8px;font-weight:bold">Unidade</td>` : ""}
-              <td style="padding:6px 8px;font-weight:bold">Candidato</td>
-              <td style="padding:6px 8px;font-weight:bold">Cargo</td>
-              <td style="padding:6px 8px;font-weight:bold">Modalidade</td>
-              <td style="padding:6px 8px;font-weight:bold">Situação</td>
-              <td style="padding:6px 8px;font-weight:bold">Valor</td>
-            </tr>
-            ${corpo}
-          </table>
-          <p><strong>Total: R$ ${relatorio.total.toFixed(2).replace(".", ",")}</strong><br>Vencimento: ${cobranca.vencimento.split("-").reverse().join("/")}</p>
-          <p><a href="${textoHtml(cobranca.url ?? "")}">Abrir boleto</a></p>
-          <p>Atenciosamente,<br>Financeiro<br>DNA Work</p>
-        `;
         await enviarEmailMailjet({
           apiKey: config.MAILJET_API_KEY,
           secret: config.MAILJET_SECRET_KEY,
           fromEmail: "financeiro@dnawork.ai",
           fromName: "Financeiro DNA Work",
           to: [{ email, nome: relatorio.empresa || "Empresa" }],
-          subject: `Relatório e boleto DNA Work ${mes}/${ano}`,
-          html,
+          subject: cobranca ? `Relatório e boleto DNA Work ${mes}/${ano}` : `Relatório de faturamento DNA Work ${mes}/${ano}`,
+          html: emailDoRelatorio({ empresa: relatorio.empresa, mes, ano, itens: relatorio.itens, total: relatorio.total, boleto: cobranca }),
         });
         await this.db.query(`
           INSERT INTO dna_work.cobranca_email (id, id_empresa, ano, mes, data, texto)
           SELECT coalesce(max(id), 0) + 1, $1, $2, $3, $4, $5
           FROM dna_work.cobranca_email
-        `, [id, ano, mes, data, `Relatório e boleto ${mes}/${ano}`]);
+        `, [id, ano, mes, data, cobranca ? `Relatório e boleto ${mes}/${ano}` : `${TEXTO_SO_RELATORIO} ${mes}/${ano}`]);
         enviados.push(relatorio.empresa || id);
       } catch (error) {
         falhas.push({ empresa: relatorio.empresa, motivo: error instanceof Error ? error.message : "Não foi possível enviar." });
       }
     }
     return { enviados: enviados.length, boletos: boletos.length, pulados: pulados.length, empresas: enviados, falhas };
+  }
+
+  /** Há envio que impede este? `relatorio`: qualquer envio no mês. `boleto`: um envio que não foi só o relatório. */
+  private async jaEnviado(id: string, mes: string, ano: string, modo: ModoEnvio) {
+    const linha = await one<{ data: string }>(this.db, `
+      SELECT data::text AS data
+      FROM dna_work.cobranca_email
+      WHERE id_empresa::text = $1
+        AND ano::text = $2
+        AND ltrim(coalesce(mes::text, ''), '0') = ltrim($3, '0')
+        AND ($4 = 'relatorio' OR coalesce(texto, '') NOT LIKE $5)
+      ORDER BY id DESC
+      LIMIT 1
+    `, [id, ano, mes, modo, `${TEXTO_SO_RELATORIO}%`]);
+    return Boolean(linha);
   }
 
   async procfy(query: { de?: string; ate?: string; status?: string; tipoData?: string; sistema?: string; page?: number; pageSize?: number; exportar?: boolean }) {

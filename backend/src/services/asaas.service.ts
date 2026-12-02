@@ -135,6 +135,8 @@ export class AsaasService {
                  AND c.descricao ~ '^Faturamento [0-9]+/[0-9]{4}([^0-9]|$)'
                  AND ltrim(substring(c.descricao from '^Faturamento ([0-9]+)/'), '0') = ltrim(ce.mes::text, '0')
                  AND substring(c.descricao from '^Faturamento [0-9]+/([0-9]{4})') = ce.ano::text
+                 -- O e-mail só com o relatório (antes do boleto) não conta: o boleto ainda não foi enviado.
+                 AND coalesce(ce.texto, '') NOT LIKE 'Relatório (sem boleto)%'
                ORDER BY ce.id DESC
                LIMIT 1
              ) AS envio

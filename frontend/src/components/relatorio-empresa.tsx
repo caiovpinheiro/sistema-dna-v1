@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Download, Eye, Pencil, Plus, RotateCcw, Save, Send, Trash2, X } from "lucide-react";
+import { Download, Eye, Pencil, Plus, Receipt, RotateCcw, Save, Send, Trash2, X } from "lucide-react";
 import { useConfirmacao } from "@/components/confirmacao";
 import { Alerta } from "@/components/pagina";
 import { Button, Card, Input, Skeleton } from "@/components/ui";
@@ -81,6 +81,7 @@ export function RelatorioEmpresaPainel({
   mes,
   ano,
   consolidado = false,
+  emDuasEtapas = false,
   onClose,
   onEnviado,
 }: {
@@ -89,6 +90,11 @@ export function RelatorioEmpresaPainel({
   ano: string;
   /** Cobrança "Faturamento M/AAAA consolidado …": junta a matriz e as filiais cobradas por ela, com a coluna Unidade. */
   consolidado?: boolean;
+  /**
+   * Faturamento: "Enviar só o relatório" (sem boleto) e "Gerar boleto e nota" em botões separados, porque o boleto
+   * no Asaas já emite a nota fiscal. Sem isto (Contas a receber, onde o boleto já existe) envia relatório e boleto.
+   */
+  emDuasEtapas?: boolean;
   onClose: () => void;
   onEnviado?: () => void;
 }) {
@@ -188,7 +194,7 @@ export function RelatorioEmpresaPainel({
   }
 
   const enviar = useMutation({
-    mutationFn: () => api<{ enviados: number; falhas: Array<{ motivo: string }> }>("/api/v1/faturamento/relatorios", {
+    mutationFn: (modo: "relatorio" | "boleto") => api<{ enviados: number; pulados?: number; falhas: Array<{ motivo: string }> }>("/api/v1/faturamento/relatorios", {
       method: "POST",
       body: JSON.stringify({
         empresas: [empresaId],
@@ -196,13 +202,18 @@ export function RelatorioEmpresaPainel({
         ano,
         consolidado,
         itens: itensDaTela(),
+        modo,
       }),
     }),
-    onSuccess: async (resposta) => {
+    onSuccess: async (resposta, modo) => {
       const falha = resposta.data.falhas[0]?.motivo;
       setAviso(resposta.data.enviados > 0
-        ? "Relatório enviado com as linhas desta tela."
-        : falha || "O relatório não foi enviado.");
+        ? modo === "relatorio" && emDuasEtapas
+          ? "Relatório enviado sem boleto. Depois de conferido, use \"Gerar boleto e nota\"."
+          : emDuasEtapas ? "Boleto gerado e enviado com o relatório. A nota fiscal sai junto no Asaas." : "Relatório enviado com as linhas desta tela."
+        : resposta.data.pulados
+          ? modo === "relatorio" ? "O relatório deste mês já foi enviado." : "O boleto deste mês já foi enviado."
+          : falha || "O relatório não foi enviado.");
       await client.invalidateQueries({ queryKey: ["faturamento"] });
       await client.invalidateQueries({ queryKey: ["cobrancas"] });
       onEnviado?.();
@@ -352,11 +363,20 @@ export function RelatorioEmpresaPainel({
               <Button type="button" variant="secondary" disabled={visiveis.length === 0} onClick={baixar}><Download size={16} /> Baixar relatório</Button>
               <Button type="button" variant="ghost" disabled={descartar.isPending} onClick={restaurar}><RotateCcw size={16} /> {editado ? "Voltar ao calculado" : "Restaurar"}</Button>
               <Button type="button" variant="secondary" disabled={salvar.isPending || !alterado} onClick={() => salvar.mutate()}><Save size={16} /> {salvar.isPending ? "Salvando…" : "Salvar sem enviar"}</Button>
-              <Button type="button" disabled={enviar.isPending || visiveis.length === 0} onClick={() => enviar.mutate()}><Send size={16} /> {enviar.isPending ? "Enviando…" : "Enviar este relatório"}</Button>
+              {emDuasEtapas ? (
+                <>
+                  <Button type="button" variant="secondary" disabled={enviar.isPending || visiveis.length === 0} onClick={() => enviar.mutate("relatorio")}><Send size={16} /> {enviar.isPending && enviar.variables === "relatorio" ? "Enviando…" : "Enviar só o relatório"}</Button>
+                  <Button type="button" disabled={enviar.isPending || visiveis.length === 0} onClick={async () => {
+                    if (await confirmar({ titulo: "Gerar boleto e nota?", mensagem: `Cria o boleto de ${money(total)} no Asaas, o que já emite a nota fiscal, e envia o e-mail com o relatório e o boleto.`, confirmar: "Gerar boleto e nota" })) enviar.mutate("boleto");
+                  }}><Receipt size={16} /> {enviar.isPending && enviar.variables === "boleto" ? "Gerando…" : "Gerar boleto e nota"}</Button>
+                </>
+              ) : (
+                <Button type="button" disabled={enviar.isPending || visiveis.length === 0} onClick={() => enviar.mutate("boleto")}><Send size={16} /> {enviar.isPending ? "Enviando…" : "Enviar este relatório"}</Button>
+              )}
             </div>
           </div>
         ) : null}
-        {aviso ? (/^(Relatório enviado|Relatório salvo|Edição descartada)/.test(aviso)
+        {aviso ? (/^(Relatório enviado|Relatório salvo|Edição descartada|Boleto gerado)/.test(aviso)
           ? <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{aviso}</p>
           : <Alerta>{aviso}</Alerta>) : null}
       </Card>
