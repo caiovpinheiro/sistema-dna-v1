@@ -47,7 +47,7 @@ import type { TriagemMatchingService } from "../services/triagem-matching.servic
 import type { DossieService } from "../services/dossie.service.js";
 import type { InstituicaoService } from "../services/instituicao.service.js";
 import type { HoleriteService } from "../services/holerite.service.js";
-import { LIMITE_LISTA, separarTelefones, type DisparadorService } from "../services/disparador.service.js";
+import { LIMITE_LISTA, LIMITE_TOTAL, separarTelefones, type DisparadorService } from "../services/disparador.service.js";
 import { decodificarBase64 } from "../lib/curriculo/arquivo.js";
 import { lerPlanilha } from "../lib/planilha.js";
 import { prepararCurriculo } from "../lib/curriculo/arquivo.js";
@@ -927,7 +927,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     schema: {
       tags: ["disparador"],
       body: z.object({
-        contatoIds: z.array(z.string().min(1).max(64)).min(1, "Escolha ao menos um contato.").max(LIMITE_LISTA),
+        contatoIds: z.array(z.string().min(1).max(64)).min(1, "Escolha ao menos um contato.").max(LIMITE_TOTAL),
         template: z.string().trim().min(1, "Informe o nome do template aprovado.").max(512).regex(/^[a-z0-9_]+$/, "O nome do template usa só letras minúsculas, números e _ (como está na Meta)."),
         idioma: z.string().trim().max(10).default("pt_BR"),
         nome: z.string().trim().max(120).default(""),

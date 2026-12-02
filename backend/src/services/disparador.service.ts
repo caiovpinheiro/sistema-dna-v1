@@ -9,7 +9,7 @@ type CrmPipeline = { id: string; name: string; isDefault?: boolean; stages?: Crm
 type CrmCampo = { id: string; name: string; label?: string | null; type?: string; options?: unknown };
 type CrmContato = { id: string; name?: string | null; phone?: string | null };
 type CrmTag = { id: string; name?: string | null };
-type CrmDeal = { id: string; title?: string | null; status?: string | null; stage?: { id?: string; name?: string | null; pipeline?: { id?: string; name?: string | null } | null } | null; updatedAt?: string | null };
+type CrmDeal = { id: string; title?: string | null; status?: string | null; contact?: { id?: string; name?: string | null } | null; stage?: { id?: string; name?: string | null; pipeline?: { id?: string; name?: string | null } | null } | null; updatedAt?: string | null };
 type Lista<T> = { items?: T[] };
 
 export type DealResumo = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
@@ -22,8 +22,41 @@ export const DESTINO = { funil: "Candidaturas", fase: "Ativações" };
 /** Valor gravado em adUtmSource (utm_source) do contato criado pelo disparador. */
 export const UTM_SOURCE = "disparador";
 
-/** Tamanho máximo de uma lista por chamada (o CRM limita 400 req/min por token). */
+/** Tamanho máximo de uma lista por chamada (a tela divide listas maiores em lotes). */
 export const LIMITE_LISTA = 300;
+/** Máximo de telefones de uma vez na tela (em lotes) e de contatos num disparo. */
+export const LIMITE_TOTAL = 1000;
+/** Intervalo entre chamadas ao CRM: ~375 por minuto, abaixo do limite de 400 req/min por token. */
+const INTERVALO_CRM_MS = 160;
+
+const dormir = (ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms));
+
+/**
+ * Envolve o cliente do CRM com ritmo (uma chamada a cada `intervaloMs`, compartilhado entre todas as requisições
+ * deste processo) e nova tentativa quando o CRM responde 429 (5s, 10s, 20s, 40s).
+ */
+export function comRitmo(crm: CrmFn, intervaloMs = INTERVALO_CRM_MS, esperar = dormir): CrmFn {
+  let proximo = 0;
+  return (async (path: string, init?: RequestInit) => {
+    for (let tentativa = 0; ; tentativa += 1) {
+      const agora = Date.now();
+      const vez = Math.max(agora, proximo);
+      proximo = vez + intervaloMs;
+      if (vez > agora) await esperar(vez - agora);
+      try {
+        return await crm(path, init);
+      } catch (error) {
+        if (error instanceof CrmApiError && error.status === 429 && tentativa < 4) {
+          await esperar(5000 * 2 ** tentativa);
+          continue;
+        }
+        throw error;
+      }
+    }
+  }) as CrmFn;
+}
+
+const crmComRitmo = comRitmo(crmRequest);
 
 function texto(valor: unknown) {
   return typeof valor === "string" ? valor.trim() : "";
@@ -90,7 +123,7 @@ function erroCrm(error: unknown, padrao: string): AppError {
  */
 export class DisparadorService {
   constructor(
-    private readonly crm: CrmFn = crmRequest,
+    private readonly crm: CrmFn = crmComRitmo,
     private readonly env: Record<string, string | undefined> = process.env,
   ) {}
 
@@ -139,11 +172,12 @@ export class DisparadorService {
       const normalizado = normalizePhone(bruto);
       if (!normalizado) return { telefone: bruto, normalizado: null, valido: false, existe: false, contato: null, deals: [] };
       try {
-        const [contatos, deals] = await Promise.all([
-          this.crm<Lista<CrmContato>>(`/api/contacts?phone=${normalizado}&perPage=1`),
-          this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&perPage=10`),
-        ]);
-        const contato = contatos.items?.[0] ?? null;
+        // Os deals já trazem o contato; só consulta /api/contacts quando não há deal (economiza chamadas).
+        const deals = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&perPage=10`);
+        const doDeal = (deals.items ?? []).find((deal) => deal.contact?.id)?.contact;
+        const contato: CrmContato | null = doDeal?.id
+          ? { id: doDeal.id, name: doDeal.name }
+          : ((await this.crm<Lista<CrmContato>>(`/api/contacts?phone=${normalizado}&perPage=1`)).items?.[0] ?? null);
         const lista = (deals.items ?? []).map(resumoDeal).sort((a, b) => Number(b.status === "OPEN") - Number(a.status === "OPEN"));
         return {
           telefone: bruto,
@@ -249,7 +283,7 @@ export class DisparadorService {
   async disparar(input: { contatoIds: string[]; template: string; idioma: string; nome: string }) {
     const ids = [...new Set(input.contatoIds.filter(Boolean))];
     if (!ids.length) throw new AppError(422, "SEM_CONTATOS", "Escolha ao menos um contato que já esteja no CRM.");
-    if (ids.length > LIMITE_LISTA) throw new AppError(422, "LISTA_GRANDE", `Dispare para até ${LIMITE_LISTA} contatos por vez.`);
+    if (ids.length > LIMITE_TOTAL) throw new AppError(422, "LISTA_GRANDE", `Dispare para até ${LIMITE_TOTAL} contatos por vez.`);
     const agora = new Date();
     const carimbo = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(agora).replace(/\D/g, "").slice(0, 12);
     try {

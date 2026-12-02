@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import JSZip from "jszip";
 import { lerCsv, lerPlanilha } from "../src/lib/planilha.js";
-import { DisparadorService, separarTelefones, type CrmFn } from "../src/services/disparador.service.js";
+import { CrmApiError } from "../src/origem/crm-dna.js";
+import { DisparadorService, comRitmo, separarTelefones, type CrmFn } from "../src/services/disparador.service.js";
 
 test("telefones colados: separadores variados, sem repetir o mesmo número", () => {
   assert.deepEqual(separarTelefones("(11) 97035-0419\n11970350419; 5541984941906,\t41 98494-1906\n\n"), ["(11) 97035-0419", "5541984941906"]);
@@ -125,4 +126,29 @@ test("sem canal configurado usa o canal da última conversa", async () => {
   const campanha = chamadas.find((c) => c.path === "/api/integrations/campaigns")?.corpo as Record<string, unknown>;
   assert.equal(campanha.useLastConversationChannel, true);
   assert.equal("channelId" in campanha, false);
+});
+
+test("ritmo do CRM: espaça as chamadas e tenta de novo no 429", async () => {
+  const esperas: number[] = [];
+  let falhas = 1;
+  const base = (async (path: string) => {
+    if (path === "/limite" && falhas-- > 0) throw new CrmApiError("Too many requests", 429);
+    if (path === "/erro") throw new CrmApiError("ruim", 500);
+    return { ok: path };
+  }) as CrmFn;
+  const crm = comRitmo(base, 1000, async (ms) => { esperas.push(ms); });
+  assert.deepEqual(await Promise.all([crm("/a"), crm("/b")]), [{ ok: "/a" }, { ok: "/b" }]);
+  assert.ok(esperas.length >= 1 && esperas.every((ms) => ms > 0 && ms <= 1000), `esperas: ${esperas}`);
+  esperas.length = 0;
+  assert.deepEqual(await crm("/limite"), { ok: "/limite" });
+  assert.ok(esperas.includes(5000));
+  await assert.rejects(crm("/erro"), /ruim/);
+});
+
+test("verificar: usa o contato que vem no deal sem consultar /api/contacts", async () => {
+  const { crm, chamadas } = crmFalso((path) => (path.startsWith("/api/deals?") ? { items: [{ id: "d1", status: "OPEN", contact: { id: "c7", name: "Caio" } }] } : { items: [] }));
+  const [r] = await new DisparadorService(crm, {}).verificar(["11945010493"]);
+  assert.deepEqual(r.contato, { id: "c7", nome: "Caio" });
+  assert.equal(r.existe, true);
+  assert.equal(chamadas.some((c) => c.path.startsWith("/api/contacts")), false);
 });
