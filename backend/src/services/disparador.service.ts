@@ -7,13 +7,12 @@ export type CrmFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 type CrmStage = { id: string; name: string; position?: number; isWon?: boolean; isLost?: boolean };
 type CrmPipeline = { id: string; name: string; isDefault?: boolean; stages?: CrmStage[] };
 type CrmCampo = { id: string; name: string; label?: string | null; type?: string; options?: unknown };
-type CrmContato = { id: string; name?: string | null; phone?: string | null };
 type CrmTag = { id: string; name?: string | null };
 type CrmDeal = { id: string; title?: string | null; status?: string | null; contact?: { id?: string; name?: string | null } | null; stage?: { id?: string; name?: string | null; pipeline?: { id?: string; name?: string | null } | null } | null; updatedAt?: string | null };
 type Lista<T> = { items?: T[] };
 
 export type DealResumo = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
-export type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: DealResumo[] };
+export type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; temDealAtivo: boolean; contato: { id: string; nome: string } | null; deals: DealResumo[] };
 export type ItemCriar = { telefone: string; nome?: string; campos?: Array<{ fieldId: string; value: string }> };
 export type ResultadoCriar = { telefone: string; status: "criado" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
 
@@ -26,23 +25,36 @@ export const UTM_SOURCE = "disparador";
 export const LIMITE_LISTA = 300;
 /** Máximo de telefones de uma vez na tela (ela manda em lotes de até LIMITE_LISTA). */
 export const LIMITE_TOTAL = 1000;
-/** Intervalo entre chamadas ao CRM: ~375 por minuto, abaixo do limite de 400 req/min por token. */
-const INTERVALO_CRM_MS = 160;
+/**
+ * Chamadas ao CRM por minuto. O Bwipo não informa o limite real; deixamos folga para as outras integrações que usam
+ * o mesmo token (a origem de entradas usa até 240/min com o próprio controle).
+ */
+const CHAMADAS_POR_MINUTO = 350;
+const JANELA_MS = 60_000;
 
 const dormir = (ms: number) => new Promise<void>((resolver) => setTimeout(resolver, ms));
 
 /**
- * Envolve o cliente do CRM com ritmo (uma chamada a cada `intervaloMs`, compartilhado entre todas as requisições
- * deste processo) e nova tentativa quando o CRM responde 429 (5s, 10s, 20s, 40s).
+ * Envolve o cliente do CRM com uma janela deslizante (no máximo `limite` chamadas a cada 60s, somando todas as
+ * requisições deste processo; dentro do limite não há espera) e nova tentativa quando o CRM responde 429
+ * (5s, 10s, 20s, 40s).
  */
-export function comRitmo(crm: CrmFn, intervaloMs = INTERVALO_CRM_MS, esperar = dormir): CrmFn {
-  let proximo = 0;
+export function comRitmo(crm: CrmFn, limite = CHAMADAS_POR_MINUTO, esperar = dormir, agora = () => Date.now()): CrmFn {
+  const marcas: number[] = [];
+  const reservar = async () => {
+    for (;;) {
+      const t = agora();
+      while (marcas.length && t - marcas[0] >= JANELA_MS) marcas.shift();
+      if (marcas.length < limite) {
+        marcas.push(t);
+        return;
+      }
+      await esperar(JANELA_MS - (t - marcas[0]) + 25);
+    }
+  };
   return (async (path: string, init?: RequestInit) => {
     for (let tentativa = 0; ; tentativa += 1) {
-      const agora = Date.now();
-      const vez = Math.max(agora, proximo);
-      proximo = vez + intervaloMs;
-      if (vez > agora) await esperar(vez - agora);
+      await reservar();
       try {
         return await crm(path, init);
       } catch (error) {
@@ -86,6 +98,11 @@ export function separarTelefones(texto: string): string[] {
 
 function chave(valor: string) {
   return valor.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+/** Deal perdido: status LOST ou numa fase de perda. Qualquer outro (aberto ou ganho) bloqueia a criação. */
+function dealPerdido(deal: CrmDeal, fasesPerdidas: Set<string>) {
+  return texto(deal.status).toUpperCase() === "LOST" || fasesPerdidas.has(texto(deal.stage?.id));
 }
 
 function resumoDeal(deal: CrmDeal): DealResumo {
@@ -154,26 +171,36 @@ export class DisparadorService {
     }
   }
 
-  /** Para cada telefone: se o contato existe no CRM e quais deals ele tem (abertos primeiro). */
+  private async fasesPerdidas() {
+    try {
+      const pipelines = itensDe<CrmPipeline>(await this.crm<unknown>("/api/pipelines"));
+      return new Set(pipelines.flatMap((p) => (p.stages ?? []).filter((fase) => fase.isLost).map((fase) => fase.id)));
+    } catch (error) {
+      throw erroCrm(error, "Não foi possível ler os funis do CRM.");
+    }
+  }
+
+  /**
+   * Para cada telefone: deals do contato (uma chamada; o contato vem junto) e se algum não está perdido, que é a
+   * mesma regra do criar. Contato sem nenhum deal aparece como "sem deal" (o criar reaproveita o contato).
+   */
   async verificar(telefones: string[]): Promise<Verificado[]> {
     if (telefones.length > LIMITE_LISTA) throw new AppError(422, "LISTA_GRANDE", `Envie até ${LIMITE_LISTA} telefones por vez.`);
-    return emLotes(telefones, 4, async (bruto): Promise<Verificado> => {
+    const perdidas = await this.fasesPerdidas();
+    return emLotes(telefones, 8, async (bruto): Promise<Verificado> => {
       const normalizado = normalizePhone(bruto);
-      if (!normalizado) return { telefone: bruto, normalizado: null, valido: false, existe: false, contato: null, deals: [] };
+      if (!normalizado) return { telefone: bruto, normalizado: null, valido: false, existe: false, temDealAtivo: false, contato: null, deals: [] };
       try {
-        // Os deals já trazem o contato; só consulta /api/contacts quando não há deal (economiza chamadas).
-        const deals = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&perPage=10`);
-        const doDeal = (deals.items ?? []).find((deal) => deal.contact?.id)?.contact;
-        const contato: CrmContato | null = doDeal?.id
-          ? { id: doDeal.id, name: doDeal.name }
-          : ((await this.crm<Lista<CrmContato>>(`/api/contacts?phone=${normalizado}&perPage=1`)).items?.[0] ?? null);
-        const lista = (deals.items ?? []).map(resumoDeal).sort((a, b) => Number(b.status === "OPEN") - Number(a.status === "OPEN"));
+        const deals = (await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&perPage=20`)).items ?? [];
+        const contato = deals.find((deal) => deal.contact?.id)?.contact;
+        const lista = deals.map(resumoDeal).sort((a, b) => Number(b.status === "OPEN") - Number(a.status === "OPEN"));
         return {
           telefone: bruto,
           normalizado,
           valido: true,
-          existe: Boolean(contato),
-          contato: contato ? { id: contato.id, nome: texto(contato.name) } : null,
+          existe: Boolean(contato?.id),
+          temDealAtivo: deals.some((deal) => !dealPerdido(deal, perdidas)),
+          contato: contato?.id ? { id: contato.id, nome: texto(contato.name) } : null,
           deals: lista,
         };
       } catch (error) {
@@ -204,7 +231,6 @@ export class DisparadorService {
     if (!destino) throw new AppError(422, "DESTINO_NAO_ENCONTRADO", `Não achei o funil "${DESTINO.funil}" com a etapa "${DESTINO.fase}" no CRM.`);
     const stageId = destino.faseId;
     const fasesPerdidas = new Set(config.funis.flatMap((f) => f.fases.filter((fase) => fase.perdido).map((fase) => fase.id)));
-    const perdido = (deal: CrmDeal) => texto(deal.status).toUpperCase() === "LOST" || fasesPerdidas.has(texto(deal.stage?.id));
     const nomeTag = texto(input.tag);
     let tag: { id: string; nome: string } | null = null;
     if (nomeTag) {
@@ -223,13 +249,13 @@ export class DisparadorService {
         return `Etiqueta "${tag.nome}" não aplicada: ${erroCrm(error, "falha no CRM").message}`;
       }
     };
-    return emLotes(input.itens, 3, async (item): Promise<ResultadoCriar> => {
+    return emLotes(input.itens, 6, async (item): Promise<ResultadoCriar> => {
       const normalizado = normalizePhone(item.telefone);
       if (!normalizado) return { telefone: item.telefone, status: "erro", contatoId: null, dealId: null, motivo: "Telefone inválido (use DDD + número)." };
       const campos = (item.campos ?? []).filter((campo) => campo.fieldId && texto(campo.value));
       try {
         const deals = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&perPage=50`);
-        const ativo = (deals.items ?? []).find((deal) => !perdido(deal));
+        const ativo = (deals.items ?? []).find((deal) => !dealPerdido(deal, fasesPerdidas));
         if (ativo) {
           const onde = [texto(ativo.stage?.name), texto(ativo.stage?.pipeline?.name)].filter(Boolean).join(" · ");
           return { telefone: item.telefone, status: "ja_estava", contatoId: null, dealId: ativo.id, motivo: `Já tem deal${onde ? ` em ${onde}` : ""}; nada foi alterado.` };

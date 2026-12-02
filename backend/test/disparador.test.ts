@@ -35,20 +35,29 @@ function crmFalso(respostas: (path: string, init?: RequestInit) => unknown) {
 
 const PIPELINES = [{ id: "p1", name: "Candidaturas", isDefault: true, stages: [{ id: "s2", name: "Ativações", position: 1 }, { id: "s1", name: "Lead de Entrada", position: 0 }] }];
 
-test("verificar: existe, não existe e telefone inválido", async () => {
-  const { crm } = crmFalso((path) => {
-    if (path.startsWith("/api/contacts?phone=5511970350419")) return { items: [{ id: "c1", name: "Mateus" }] };
-    if (path.startsWith("/api/contacts")) return { items: [] };
-    if (path.startsWith("/api/deals?contactPhone=5511970350419")) return { items: [{ id: "d1", title: "Negócio", status: "LOST", stage: { id: "s1", name: "Lead", pipeline: { id: "p1", name: "Candidaturas" } } }, { id: "d2", status: "OPEN", stage: { id: "s2", name: "Ativações", pipeline: { id: "p1", name: "Candidaturas" } } }] };
+test("verificar: uma chamada por telefone; tem deal ativo (aberto/ganho) x só perdidos x sem deal x inválido", async () => {
+  const { crm, chamadas } = crmFalso((path) => {
+    if (path === "/api/pipelines") return [{ id: "p1", name: "Candidaturas", stages: [{ id: "s1", name: "Lead" }, { id: "sx", name: "Perdido", isLost: true }] }];
+    if (path.startsWith("/api/deals?contactPhone=5511970350419")) return { items: [{ id: "d1", title: "Negócio", status: "LOST", stage: { id: "s1", name: "Lead", pipeline: { id: "p1", name: "Candidaturas" } }, contact: { id: "c1", name: "Mateus" } }, { id: "d2", status: "OPEN", stage: { id: "s2", name: "Ativações", pipeline: { id: "p1", name: "Candidaturas" } } }] };
+    if (path.startsWith("/api/deals?contactPhone=5521999990000")) return { items: [{ id: "d3", status: "WON", stage: { id: "s9" }, contact: { id: "c3", name: "Gil" } }] };
+    if (path.startsWith("/api/deals?contactPhone=5531988887777")) return { items: [{ id: "d4", status: "LOST", contact: { id: "c4", name: "Rui" } }, { id: "d5", status: "OPEN", stage: { id: "sx" } }] };
     return { items: [] };
   });
-  const [mateus, novo, ruim] = await new DisparadorService(crm).verificar(["(11) 97035-0419", "41984941906", "123"]);
+  const [mateus, ganho, perdidos, novo, ruim] = await new DisparadorService(crm).verificar(["(11) 97035-0419", "21999990000", "31988887777", "41984941906", "123"]);
   assert.equal(mateus.existe, true);
   assert.equal(mateus.contato?.nome, "Mateus");
   assert.deepEqual(mateus.deals.map((d) => d.id), ["d2", "d1"]);
+  assert.equal(mateus.temDealAtivo, true);
+  assert.equal(ganho.temDealAtivo, true);
+  assert.equal(perdidos.temDealAtivo, false);
+  assert.equal(perdidos.existe, true);
   assert.equal(novo.existe, false);
+  assert.equal(novo.temDealAtivo, false);
   assert.equal(novo.normalizado, "5541984941906");
   assert.equal(ruim.valido, false);
+  // Funis uma vez + uma chamada de deals por telefone válido; nunca /api/contacts.
+  assert.equal(chamadas.length, 5);
+  assert.equal(chamadas.some((c) => c.path.startsWith("/api/contacts")), false);
 });
 
 const PIPELINES_COM_OUTRO = [{ id: "p0", name: "B2B", stages: [{ id: "x1", name: "Ativações", position: 0 }, { id: "x9", name: "Perdido", position: 9, isLost: true }] }, ...PIPELINES];
@@ -104,27 +113,22 @@ test("criar: etiqueta nova é criada; sem Candidaturas > Ativações recusa", as
   await assert.rejects(new DisparadorService(semDestino).criar({ itens: [{ telefone: "41984941906" }], origem: "t" }), /Candidaturas/);
 });
 
-test("ritmo do CRM: espaça as chamadas e tenta de novo no 429", async () => {
+test("ritmo do CRM: sem espera dentro do limite, espera a janela ao passar dele e tenta de novo no 429", async () => {
   const esperas: number[] = [];
+  let relogio = 0;
   let falhas = 1;
   const base = (async (path: string) => {
     if (path === "/limite" && falhas-- > 0) throw new CrmApiError("Too many requests", 429);
     if (path === "/erro") throw new CrmApiError("ruim", 500);
     return { ok: path };
   }) as CrmFn;
-  const crm = comRitmo(base, 1000, async (ms) => { esperas.push(ms); });
-  assert.deepEqual(await Promise.all([crm("/a"), crm("/b")]), [{ ok: "/a" }, { ok: "/b" }]);
-  assert.ok(esperas.length >= 1 && esperas.every((ms) => ms > 0 && ms <= 1000), `esperas: ${esperas}`);
+  const crm = comRitmo(base, 3, async (ms) => { esperas.push(ms); relogio += ms; }, () => relogio);
+  assert.deepEqual(await Promise.all([crm("/a"), crm("/b"), crm("/c")]), [{ ok: "/a" }, { ok: "/b" }, { ok: "/c" }]);
+  assert.deepEqual(esperas, []);
+  assert.deepEqual(await crm("/d"), { ok: "/d" });
+  assert.deepEqual(esperas, [60_025]);
   esperas.length = 0;
   assert.deepEqual(await crm("/limite"), { ok: "/limite" });
   assert.ok(esperas.includes(5000));
   await assert.rejects(crm("/erro"), /ruim/);
-});
-
-test("verificar: usa o contato que vem no deal sem consultar /api/contacts", async () => {
-  const { crm, chamadas } = crmFalso((path) => (path.startsWith("/api/deals?") ? { items: [{ id: "d1", status: "OPEN", contact: { id: "c7", name: "Caio" } }] } : { items: [] }));
-  const [r] = await new DisparadorService(crm).verificar(["11945010493"]);
-  assert.deepEqual(r.contato, { id: "c7", nome: "Caio" });
-  assert.equal(r.existe, true);
-  assert.equal(chamadas.some((c) => c.path.startsWith("/api/contacts")), false);
 });

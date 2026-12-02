@@ -19,21 +19,39 @@ permissions:
   contents: read
   packages: write
 
+# Um deploy por vez. Se o Actions atrasar e soltar vários pushes juntos, só o mais novo fica na fila.
+concurrency:
+  group: deploy-monolito
+  cancel-in-progress: false
+
 jobs:
   build-push-deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      # Um commit antigo que rode depois de um mais novo publicaria a versão velha por cima (aconteceu em 2026-12-02).
+      - name: Conferir se o commit ainda é o topo da main
+        id: atual
+        run: |
+          topo=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -n "$topo" ] && [ "$topo" != "$GITHUB_SHA" ]; then
+            echo "O commit $GITHUB_SHA não é mais o topo da main ($topo). O deploy do mais novo publica; este pula."
+            echo "pular=1" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: docker/setup-buildx-action@v3
+        if: steps.atual.outputs.pular != '1'
 
       - uses: docker/login-action@v3
+        if: steps.atual.outputs.pular != '1'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/build-push-action@v6
+        if: steps.atual.outputs.pular != '1'
         with:
           context: .
           push: true
@@ -42,6 +60,7 @@ jobs:
             ghcr.io/${{ github.repository }}:${{ github.sha }}
 
       - name: Disparar deploy no EasyPanel
+        if: steps.atual.outputs.pular != '1'
         continue-on-error: true
         env:
           WEBHOOK: ${{ secrets.WEBHOOK_DEPLOY_SISTEMA_DNA }}

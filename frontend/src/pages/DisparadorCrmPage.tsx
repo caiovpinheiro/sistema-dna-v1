@@ -14,7 +14,7 @@ type Destino = { funilId: string; funil: string; faseId: string; fase: string };
 type Tag = { id: string; nome: string };
 type Config = { funis: Funil[]; destino: Destino | null; tags: Tag[]; campos: Campo[] };
 type Deal = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
-type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: Deal[] };
+type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; temDealAtivo: boolean; contato: { id: string; nome: string } | null; deals: Deal[] };
 type ResultadoCriar = { telefone: string; status: "criado" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
 type Planilha = { colunas: string[]; linhas: string[][] };
 
@@ -23,8 +23,8 @@ type Linha = { telefone: string; nome: string; campos: Array<{ fieldId: string; 
 
 /** Até 1000 telefones por vez; a tela manda ao servidor em lotes (o CRM aceita ~400 chamadas por minuto). */
 const LIMITE_TOTAL = 1000;
-const LOTE_VERIFICAR = 100;
-const LOTE_CRIAR = 50;
+const LOTE_VERIFICAR = 200;
+const LOTE_CRIAR = 100;
 
 function emLotes<T>(lista: T[], tamanho: number): T[][] {
   const lotes: T[][] = [];
@@ -56,6 +56,11 @@ function sugerirUso(coluna: string, campos: Campo[]) {
   if (/^(nome|nome_completo|name|candidato)$/.test(chave)) return USO_NOME;
   const campo = campos.find((item) => semAcento(item.nome) === chave || semAcento(item.rotulo) === chave);
   return campo?.id ?? USO_IGNORAR;
+}
+
+/** Mesma regra do servidor: só ganha deal quem não tem nenhum deal aberto ou ganho (sem deal ou só perdidos). */
+function podeCriar(item: Verificado) {
+  return item.valido && !item.temDealAtivo;
 }
 
 function telefoneBonito(normalizado: string | null, bruto: string) {
@@ -96,7 +101,7 @@ export function DisparadorCrmPage() {
   const arquivoRef = useRef<HTMLInputElement>(null);
   const [linhas, setLinhas] = useState<Linha[]>([]);
   const [verificados, setVerificados] = useState<Verificado[] | null>(null);
-  const [filtro, setFiltro] = useState<"" | "crm" | "novo" | "invalido">("");
+  const [filtro, setFiltro] = useState<"" | "criar" | "tem_deal" | "invalido">("criar");
   const [marcados, setMarcados] = useState<string[]>([]);
   const [tag, setTag] = useState("");
   const [resultados, setResultados] = useState<Record<string, ResultadoCriar>>({});
@@ -136,8 +141,9 @@ export function DisparadorCrmPage() {
     onSuccess: (resposta) => {
       setVerificados(resposta.data);
       setResultados({});
-      setFiltro("");
-      setMarcados(resposta.data.filter((item) => item.valido).map((item) => item.telefone));
+      setFiltro("criar");
+      // Já vem marcado só quem vai ganhar deal (sem deal ou só com perdidos).
+      setMarcados(resposta.data.filter(podeCriar).map((item) => item.telefone));
       setAviso(null);
     },
     onError: (error) => setAviso({ tom: "erro", texto: error.message }),
@@ -174,10 +180,12 @@ export function DisparadorCrmPage() {
   }
 
   const porTelefone = useMemo(() => new Map(linhas.map((linha) => [linha.telefone, linha])), [linhas]);
-  const visiveis = (verificados ?? []).filter((item) => (filtro === "crm" ? item.existe : filtro === "novo" ? item.valido && !item.existe : filtro === "invalido" ? !item.valido : true));
-  const contagem = { crm: (verificados ?? []).filter((i) => i.existe).length, novo: (verificados ?? []).filter((i) => i.valido && !i.existe).length, invalido: (verificados ?? []).filter((i) => !i.valido).length };
-  const selecionados = (verificados ?? []).filter((item) => marcados.includes(item.telefone) && item.valido);
-  const todosVisiveisMarcados = visiveis.length > 0 && visiveis.filter((i) => i.valido).every((item) => marcados.includes(item.telefone));
+  const visiveis = (verificados ?? []).filter((item) => (filtro === "criar" ? podeCriar(item) : filtro === "tem_deal" ? item.valido && item.temDealAtivo : filtro === "invalido" ? !item.valido : true));
+  const contagem = { criar: (verificados ?? []).filter(podeCriar).length, temDeal: (verificados ?? []).filter((i) => i.valido && i.temDealAtivo).length, invalido: (verificados ?? []).filter((i) => !i.valido).length };
+  // O botão Criar usa só os marcados que aparecem no filtro atual (e que podem ganhar deal).
+  const selecionados = visiveis.filter((item) => marcados.includes(item.telefone) && podeCriar(item));
+  const marcaveis = visiveis.filter(podeCriar);
+  const todosVisiveisMarcados = marcaveis.length > 0 && marcaveis.every((item) => marcados.includes(item.telefone));
 
   const criar = useMutation({
     mutationFn: async () => {
@@ -284,18 +292,18 @@ export function DisparadorCrmPage() {
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
           <Passo
             numero={2}
-            titulo="Quem já está no CRM"
-            texto="Marque quem vai receber. No passo 3 só é criado deal para quem não tem nenhum ou só tem deals perdidos; quem já tem deal fica como está."
-            acoes={<FiltroChips rotulo="Filtrar resultado" valor={filtro} onChange={setFiltro} opcoes={[{ id: "", rotulo: "Todos", contagem: verificados.length }, { id: "crm", rotulo: "No CRM", contagem: contagem.crm }, { id: "novo", rotulo: "Novos", contagem: contagem.novo }, { id: "invalido", rotulo: "Inválidos", contagem: contagem.invalido }]} />}
+            titulo="Quem vai ganhar deal"
+            texto="Só ganha deal quem não tem nenhum, ou só tem deals perdidos. Quem já tem deal aberto ou ganho (em qualquer funil) fica como está e não pode ser marcado."
+            acoes={<FiltroChips rotulo="Filtrar resultado" valor={filtro} onChange={setFiltro} opcoes={[{ id: "criar", rotulo: "Vão ganhar deal", contagem: contagem.criar }, { id: "tem_deal", rotulo: "Já têm deal", contagem: contagem.temDeal }, { id: "invalido", rotulo: "Inválidos", contagem: contagem.invalido }, { id: "", rotulo: "Todos", contagem: verificados.length }]} />}
           >
             <div className="overflow-x-auto">
               <table className="data-table min-w-[760px]">
                 <thead>
                   <tr>
-                    <th className="w-px"><input type="checkbox" aria-label="Marcar todos" className="h-4 w-4 accent-cyan-700" checked={todosVisiveisMarcados} onChange={() => setMarcados((atual) => (todosVisiveisMarcados ? atual.filter((t) => !visiveis.some((v) => v.telefone === t)) : [...new Set([...atual, ...visiveis.filter((v) => v.valido).map((v) => v.telefone)])]))} /></th>
+                    <th className="w-px"><input type="checkbox" aria-label="Marcar todos" className="h-4 w-4 accent-cyan-700" checked={todosVisiveisMarcados} onChange={() => setMarcados((atual) => (todosVisiveisMarcados ? atual.filter((t) => !visiveis.some((v) => v.telefone === t)) : [...new Set([...atual, ...marcaveis.map((v) => v.telefone)])]))} /></th>
                     <th>Telefone</th>
                     <th>Contato</th>
-                    <th>No CRM</th>
+                    <th>Situação</th>
                     <th>Deals</th>
                     <th>Ação</th>
                   </tr>
@@ -307,13 +315,13 @@ export function DisparadorCrmPage() {
                     const abertos = item.deals.filter((deal) => deal.status === "OPEN");
                     return (
                       <tr key={item.telefone} className={marcados.includes(item.telefone) ? "bg-cyan-50" : undefined}>
-                        <td>{item.valido ? <input type="checkbox" aria-label={`Marcar ${item.telefone}`} className="h-4 w-4 accent-cyan-700" checked={marcados.includes(item.telefone)} onChange={() => alternar(item.telefone)} /> : null}</td>
+                        <td>{podeCriar(item) ? <input type="checkbox" aria-label={`Marcar ${item.telefone}`} className="h-4 w-4 accent-cyan-700" checked={marcados.includes(item.telefone)} onChange={() => alternar(item.telefone)} /> : null}</td>
                         <td className="whitespace-nowrap tabular-nums">{telefoneBonito(item.normalizado, item.telefone)}</td>
                         <td>
                           <p className="font-semibold text-navy-900">{item.contato?.nome || linha?.nome || "—"}</p>
                           {linha?.campos.length ? <p className="text-xs text-slate-500">{linha.campos.length} campo(s) da planilha</p> : null}
                         </td>
-                        <td>{!item.valido ? <Badge value="recusado">Inválido</Badge> : item.existe ? <Badge value="ativa">No CRM</Badge> : <Badge value="aberta">Novo</Badge>}</td>
+                        <td>{!item.valido ? <Badge value="recusado">Inválido</Badge> : item.temDealAtivo ? <Badge value="pausada">Já tem deal</Badge> : <Badge value="ativa">{item.existe ? "Só perdidos" : "Sem deal"}</Badge>}</td>
                         <td className="text-xs text-slate-600">
                           {abertos.length ? abertos.map((deal) => <p key={deal.id}><span className="font-semibold text-slate-700">{deal.etapa}</span> · {deal.funil}</p>) : item.deals.length ? <span className="text-slate-500">{item.deals.length} fechado(s)</span> : <span className="text-slate-400">Sem deal</span>}
                         </td>

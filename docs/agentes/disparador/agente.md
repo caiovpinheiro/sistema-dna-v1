@@ -1,6 +1,6 @@
 # Agente — Disparador
 
-> Última revisão: 2026-12-02 (sem disparo de template: a automação do CRM em Ativações manda a mensagem; até 1000 telefones, em lotes, com ritmo de chamadas ao CRM; quem já tem deal não perdido não é criado nem movido; deal sempre em Candidaturas › Ativações, utm_source "disparador" e etiqueta escolhida no deal); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
+> Última revisão: 2026-12-02 (conferência com uma chamada por telefone e janela de 350/min; filtros "Vão ganhar deal" / "Já têm deal" e Criar só com os marcados visíveis; sem disparo de template: a automação do CRM em Ativações manda a mensagem; até 1000 telefones, em lotes, com ritmo de chamadas ao CRM; quem já tem deal não perdido não é criado nem movido; deal sempre em Candidaturas › Ativações, utm_source "disparador" e etiqueta escolhida no deal); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
 
 ## Para que serve
 
@@ -13,7 +13,7 @@ Grupo "Disparador" do menu, com duas opções:
 
 | Rota | Componente | Arquivo | O que mostra |
 |---|---|---|---|
-| `/disparador/crm` | `DisparadorCrmPage` | `frontend/src/pages/DisparadorCrmPage.tsx` | Cabeçalho padrão com o botão "Abrir disparador Infojobs". Bloco 1 "Telefones" com as abas Colar / Importar planilha; bloco 2 "Quem já está no CRM" (filtros Todos / No CRM / Novos / Inválidos, tabela com seleção, negócios abertos e a coluna Ação com o resultado); lateral "Criar e ativar" (destino fixo Candidaturas › Ativações só para leitura, etiqueta do deal com sugestões das etiquetas do CRM). |
+| `/disparador/crm` | `DisparadorCrmPage` | `frontend/src/pages/DisparadorCrmPage.tsx` | Cabeçalho padrão com o botão "Abrir disparador Infojobs". Bloco 1 "Telefones" com as abas Colar / Importar planilha; bloco 2 "Quem vai ganhar deal" (filtros Vão ganhar deal / Já têm deal / Inválidos / Todos, tabela com seleção, situação, deals e a coluna Ação com o resultado); lateral "Criar e ativar" (destino fixo Candidaturas › Ativações só para leitura, etiqueta do deal com sugestões das etiquetas do CRM). |
 | (menu) Infojobs | link `<a target="_blank">` | `frontend/src/components/shell.tsx` | `DISPARADOR_URL` |
 
 Importar planilha: aceita `.xlsx` e `.csv` (o `.xls` antigo é recusado com orientação). Depois do envio aparece uma tabela com cada coluna, um exemplo e um seletor: Ignorar, Telefone, Nome do contato ou um campo personalizado de negócio do CRM. A tela sugere o uso pelo nome da coluna (telefone/celular/whats, nome, nome ou rótulo do campo).
@@ -38,9 +38,9 @@ Backend
 | Método | Rota | Uso |
 |---|---|---|
 | GET | `/api/v1/disparo-crm/config` | Funis com fases (CRM `GET /api/pipelines`), `destino` (ids de Candidaturas › Ativações, achados pelo nome, ou `null`), `tags` (`GET /api/tags`), campos personalizados de negócio (`GET /api/custom-fields?entity=deal`). |
-| POST | `/api/v1/disparo-crm/verificar` | `{ telefones: string }` (texto colado). Para cada telefone: normalizado, válido, negócios (`GET /api/deals?contactPhone=`) e o contato, que vem no deal; só sem deal consulta `GET /api/contacts?phone=`. Até 300 por chamada; a tela manda lotes de 100. |
+| POST | `/api/v1/disparo-crm/verificar` | `{ telefones: string }` (texto colado). Lê os funis uma vez (fases de perda) e, para cada telefone, só `GET /api/deals?contactPhone=&perPage=20` (o contato vem no deal). Devolve normalizado, válido, contato, deals e `temDealAtivo` (algum deal aberto ou ganho, a mesma regra do criar). Contato sem nenhum deal aparece como sem deal. Até 300 por chamada; a tela manda lotes de 200. |
 | POST | `/api/v1/disparo-crm/planilha` | `{ arquivo: { nome, base64 } }` → `{ colunas, linhas }`. Limite 8 MB e 5000 linhas. Não grava nada. |
-| POST | `/api/v1/disparo-crm/criar` | `{ tag?, itens: [{ telefone, nome?, campos? }] }` (até 300 por chamada; a tela manda lotes de 50 e mostra o resultado de cada lote). Não recebe fase: o destino é sempre Candidaturas › Ativações. Para cada telefone lê os deals do contato em todos os funis (`GET /api/deals?contactPhone=&perPage=50`). Se houver algum deal que não esteja perdido (status `LOST` ou fase de perda), aberto ou ganho, em qualquer funil: nada é criado, movido ou etiquetado ("ja_estava"). Sem deal, ou só com perdidos: `POST /api/leads` (contato + negócio de uma vez, com `contact.adUtmSource: "disparador"`, "criado"); se o CRM não devolver o utm gravado, `PUT /api/contacts/:id { adUtmSource }`. Com `tag`: acha a etiqueta pelo nome (sem acento/maiúsculas) ou cria (`POST /api/tags`) e aplica só no deal criado (`POST /api/deals/:id/tags { tagId }`). Falha de utm ou etiqueta vira aviso na coluna Ação, não erro. Erro de um item não para os outros. |
+| POST | `/api/v1/disparo-crm/criar` | `{ tag?, itens: [{ telefone, nome?, campos? }] }` (até 300 por chamada; a tela manda lotes de 100 e mostra o resultado de cada lote). Não recebe fase: o destino é sempre Candidaturas › Ativações. Para cada telefone lê os deals do contato em todos os funis (`GET /api/deals?contactPhone=&perPage=50`). Se houver algum deal que não esteja perdido (status `LOST` ou fase de perda), aberto ou ganho, em qualquer funil: nada é criado, movido ou etiquetado ("ja_estava"). Sem deal, ou só com perdidos: `POST /api/leads` (contato + negócio de uma vez, com `contact.adUtmSource: "disparador"`, "criado"); se o CRM não devolver o utm gravado, `PUT /api/contacts/:id { adUtmSource }`. Com `tag`: acha a etiqueta pelo nome (sem acento/maiúsculas) ou cria (`POST /api/tags`) e aplica só no deal criado (`POST /api/deals/:id/tags { tagId }`). Falha de utm ou etiqueta vira aviso na coluna Ação, não erro. Erro de um item não para os outros. |
 
 ## Dados
 
@@ -50,7 +50,8 @@ Nada é gravado no banco do sistema; tudo vai para o CRM Bwipo. Variáveis de am
 ## Regras e comportamentos importantes
 
 - Permissão: página `disparador-crm` ("Disparador pelo CRM", grupo Geral). Não é dada automaticamente; o administrador marca em Configurações. O item "Infojobs" continua na página `disparador`.
-- Até **1000 telefones** por vez na tela (`LIMITE_TOTAL`). A tela divide em lotes (100 para conferir, 50 para criar) e mostra o progresso no botão. Números repetidos (mesmos dígitos, com ou sem 55) viram uma linha só antes de conferir.
+- Até **1000 telefones** por vez na tela (`LIMITE_TOTAL`). A tela divide em lotes (200 para conferir, 100 para criar) e mostra o progresso no botão. Números repetidos (mesmos dígitos, com ou sem 55) viram uma linha só antes de conferir.
+- Passo 2: filtros "Vão ganhar deal" (padrão: sem deal ou só perdidos), "Já têm deal" (aberto ou ganho em qualquer funil; não podem ser marcados), "Inválidos" e "Todos". Depois de conferir, já vêm marcados só os que vão ganhar deal. O botão Criar conta e envia só os marcados que aparecem no filtro atual.
 - Telefones são normalizados para 55 + DDD + número; duplicados (mesmo número normalizado) viram um só; inválidos aparecem no filtro "Inválidos" e não podem ser selecionados.
 - O contato novo entra com `lifecycleStage: LEAD`, origem `DNA Work - disparador (<e-mail do usuário>)` e título do negócio "Negócio <nome>". O `POST /api/leads` é idempotente por telefone no CRM.
 - O deal é criado **somente** em Candidaturas › Ativações (`DESTINO` em `disparador.service.ts`, achado pelo nome sem acento/maiúsculas). Se o funil ou a etapa forem renomeados no CRM, a tela avisa e o botão de criar fica desligado.
@@ -59,15 +60,16 @@ Nada é gravado no banco do sistema; tudo vai para o CRM Bwipo. Variáveis de am
 
 ## Cuidados ao mudar
 
+- Deploy: `.github/workflows/deploy.yml` roda um por vez e pula commit que já não é o topo da `main`. Em 2026-12-02 o Actions atrasou, um build antigo foi publicado depois do novo e a tela voltou a mostrar o disparo de template.
 - Não recrie disparo de template nesta tela: a mensagem sai pela automação de "negócio criado" do CRM na etapa Ativações. Disparar daqui mandaria em dobro.
 - O prefixo da API é `/api/v1/disparo-crm` (não `/api/v1/disparador`): o teste de páginas garante que `/api/v1/disparador` não pertence a nenhuma página.
 - O usuário dono do token precisa ter permissão no CRM para criar etiquetas.
-- O CRM limita ~400 chamadas por minuto por token. O cliente padrão do serviço é `comRitmo(crmRequest)`: uma chamada a cada 160 ms (compartilhado no processo) e nova tentativa no 429 (5s, 10s, 20s, 40s). Por isso 1000 telefones levam alguns minutos para conferir (~3 min) e para criar (~8 min). Não tire o ritmo nem aumente os lotes sem medir.
+- O Bwipo não informa o limite de chamadas (sem cabeçalho de rate limit). O cliente padrão do serviço é `comRitmo(crmRequest)`: janela deslizante de 350 chamadas por 60s, somando todas as requisições do processo (dentro do limite não espera), e nova tentativa no 429 (5s, 10s, 20s, 40s). Conferir usa ~1 chamada por telefone (~350 sem fila); criar usa 2 a 4 por telefone. A origem de entradas (`crm-entradas.ts`) tem o próprio controle de 240/min no mesmo token.
 - `GET /api/tags` do Bwipo devolve todas as etiquetas numa lista só (sem paginação).
 
 ## Como testar
 
-- `cd backend && npm test` (arquivo `test/disparador.test.ts`: telefones colados, CSV e xlsx, verificar, criar em Candidaturas › Ativações com utm e etiqueta existente/nova, sem mexer em quem tem deal aberto/ganho e criando para quem só tem perdidos, recusa sem o destino, contato vindo do deal, ritmo e nova tentativa no 429).
+- `cd backend && npm test` (arquivo `test/disparador.test.ts`: telefones colados, CSV e xlsx, verificar, criar em Candidaturas › Ativações com utm e etiqueta existente/nova, sem mexer em quem tem deal aberto/ganho e criando para quem só tem perdidos, recusa sem o destino, verificar com uma chamada por telefone e `temDealAtivo`, janela de ritmo e nova tentativa no 429).
 - Na tela, conferir que o passo 3 mostra "Candidaturas › Ativações"; criar um deal com um número seu e uma etiqueta; no Bwipo, ver o deal em Ativações com a etiqueta e o contato com utm_source "disparador".
 - Na tela, com um usuário com a página liberada: colar dois telefones (um existente, um novo), "Conferir no CRM", conferir os selos; importar um `.xlsx` com colunas Telefone/Nome/um campo, conferir as sugestões do mapeamento.
 - Criar grava no CRM de produção e a automação de Ativações manda a mensagem de verdade: teste com um número seu.
