@@ -8,6 +8,7 @@ type CrmStage = { id: string; name: string; position?: number; isWon?: boolean; 
 type CrmPipeline = { id: string; name: string; isDefault?: boolean; stages?: CrmStage[] };
 type CrmCampo = { id: string; name: string; label?: string | null; type?: string; options?: unknown };
 type CrmContato = { id: string; name?: string | null; phone?: string | null };
+type CrmTag = { id: string; name?: string | null };
 type CrmDeal = { id: string; title?: string | null; status?: string | null; stage?: { id?: string; name?: string | null; pipeline?: { id?: string; name?: string | null } | null } | null; updatedAt?: string | null };
 type Lista<T> = { items?: T[] };
 
@@ -15,6 +16,11 @@ export type DealResumo = { id: string; titulo: string; status: string; etapa: st
 export type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: DealResumo[] };
 export type ItemCriar = { telefone: string; nome?: string; campos?: Array<{ fieldId: string; value: string }> };
 export type ResultadoCriar = { telefone: string; status: "criado" | "movido" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
+
+/** Destino fixo dos deals criados pelo disparador: funil "Candidaturas", etapa "Ativações". */
+export const DESTINO = { funil: "Candidaturas", fase: "Ativações" };
+/** Valor gravado em adUtmSource (utm_source) do contato criado pelo disparador. */
+export const UTM_SOURCE = "disparador";
 
 /** Tamanho máximo de uma lista por chamada (o CRM limita 400 req/min por token). */
 export const LIMITE_LISTA = 300;
@@ -43,6 +49,10 @@ export function separarTelefones(texto: string): string[] {
     saida.push(bruto);
   }
   return saida;
+}
+
+function chave(valor: string) {
+  return valor.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 }
 
 function resumoDeal(deal: CrmDeal): DealResumo {
@@ -91,12 +101,12 @@ export class DisparadorService {
   /** Funis com fases, campos personalizados de deal e o que o disparo de template usa. */
   async configuracao() {
     try {
-      const [pipelines, camposDeal] = await Promise.all([
+      const [pipelines, camposDeal, tags] = await Promise.all([
         this.crm<unknown>("/api/pipelines"),
         this.crm<unknown>("/api/custom-fields?entity=deal"),
+        this.crm<unknown>("/api/tags"),
       ]);
-      return {
-        funis: itensDe<CrmPipeline>(pipelines).map((p) => ({
+      const funis = itensDe<CrmPipeline>(pipelines).map((p) => ({
           id: p.id,
           nome: texto(p.name),
           padrao: Boolean(p.isDefault),
@@ -104,7 +114,13 @@ export class DisparadorService {
             .slice()
             .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
             .map((s) => ({ id: s.id, nome: texto(s.name), ganho: Boolean(s.isWon), perdido: Boolean(s.isLost) })),
-        })),
+      }));
+      const funil = funis.find((f) => chave(f.nome) === chave(DESTINO.funil));
+      const fase = funil?.fases.find((f) => chave(f.nome) === chave(DESTINO.fase));
+      return {
+        funis,
+        destino: funil && fase ? { funilId: funil.id, funil: funil.nome, faseId: fase.id, fase: fase.nome } : null,
+        tags: itensDe<CrmTag>(tags).map((t) => ({ id: t.id, nome: texto(t.name) })).filter((t) => t.id && t.nome).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
         campos: itensDe<CrmCampo>(camposDeal).map((c) => ({ id: c.id, nome: texto(c.name), rotulo: texto(c.label) || texto(c.name), tipo: texto(c.type) })),
         disparo: {
           canalConfigurado: Boolean(this.canal),
@@ -143,48 +159,87 @@ export class DisparadorService {
     });
   }
 
+  /** Acha a etiqueta pelo nome (sem diferenciar acento e maiúsculas) ou cria no CRM. */
+  private async etiqueta(nome: string, existentes: Array<{ id: string; nome: string }>) {
+    const achada = existentes.find((t) => chave(t.nome) === chave(nome));
+    if (achada) return achada;
+    const criada = await this.crm<{ id?: string; tag?: { id?: string } }>("/api/tags", { method: "POST", body: JSON.stringify({ name: nome, color: "#0e7490" }) });
+    const id = criada.id ?? criada.tag?.id;
+    if (!id) throw new AppError(502, "CRM_FALHOU", "O CRM não devolveu a etiqueta criada.");
+    return { id, nome };
+  }
+
   /**
-   * Cria contato + deal na fase escolhida (POST /api/leads, idempotente pelo telefone). Se o contato já tem deal
-   * aberto no mesmo funil: move para a fase (quando pedido) ou deixa como está, sem duplicar.
+   * Cria contato + deal SEMPRE no funil "Candidaturas", etapa "Ativações" (POST /api/leads, idempotente pelo
+   * telefone), com utm_source "disparador" no contato e a etiqueta escolhida no deal. Se o contato já tem deal
+   * aberto em Candidaturas: move para Ativações (quando pedido) ou deixa como está, sem duplicar.
    */
-  async criar(input: { stageId: string; itens: ItemCriar[]; moverExistentes: boolean; origem: string }): Promise<ResultadoCriar[]> {
+  async criar(input: { itens: ItemCriar[]; moverExistentes: boolean; origem: string; tag?: string }): Promise<ResultadoCriar[]> {
     if (input.itens.length > LIMITE_LISTA) throw new AppError(422, "LISTA_GRANDE", `Envie até ${LIMITE_LISTA} contatos por vez.`);
     const config = await this.configuracao();
-    const funil = config.funis.find((f) => f.fases.some((fase) => fase.id === input.stageId));
-    if (!funil) throw new AppError(422, "FASE_INVALIDA", "Fase não encontrada no CRM. Atualize a página e escolha de novo.");
+    const destino = config.destino;
+    if (!destino) throw new AppError(422, "DESTINO_NAO_ENCONTRADO", `Não achei o funil "${DESTINO.funil}" com a etapa "${DESTINO.fase}" no CRM.`);
+    const stageId = destino.faseId;
+    const nomeTag = texto(input.tag);
+    let tag: { id: string; nome: string } | null = null;
+    if (nomeTag) {
+      try {
+        tag = await this.etiqueta(nomeTag, config.tags);
+      } catch (error) {
+        throw erroCrm(error, "Não foi possível criar a etiqueta no CRM.");
+      }
+    }
+    const etiquetar = async (dealId: string | null) => {
+      if (!tag || !dealId) return null;
+      try {
+        await this.crm(`/api/deals/${encodeURIComponent(dealId)}/tags`, { method: "POST", body: JSON.stringify({ tagId: tag.id }) });
+        return null;
+      } catch (error) {
+        return `Etiqueta "${tag.nome}" não aplicada: ${erroCrm(error, "falha no CRM").message}`;
+      }
+    };
     return emLotes(input.itens, 3, async (item): Promise<ResultadoCriar> => {
       const normalizado = normalizePhone(item.telefone);
       if (!normalizado) return { telefone: item.telefone, status: "erro", contatoId: null, dealId: null, motivo: "Telefone inválido (use DDD + número)." };
       const campos = (item.campos ?? []).filter((campo) => campo.fieldId && texto(campo.value));
       try {
-        const abertos = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&status=OPEN&pipelineId=${encodeURIComponent(funil.id)}&perPage=1`);
+        const abertos = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&status=OPEN&pipelineId=${encodeURIComponent(destino.funilId)}&perPage=1`);
         const existente = abertos.items?.[0];
         if (existente) {
-          if (!input.moverExistentes) return { telefone: item.telefone, status: "ja_estava", contatoId: null, dealId: existente.id, motivo: `Já tem deal aberto em ${texto(existente.stage?.name) || funil.nome}.` };
-          if (existente.stage?.id !== input.stageId) {
-            await this.crm(`/api/deals/${encodeURIComponent(existente.id)}`, { method: "PUT", body: JSON.stringify({ stageId: input.stageId }) });
+          if (!input.moverExistentes) return { telefone: item.telefone, status: "ja_estava", contatoId: null, dealId: existente.id, motivo: `Já tem deal aberto em ${texto(existente.stage?.name) || destino.funil}.` };
+          if (existente.stage?.id !== stageId) {
+            await this.crm(`/api/deals/${encodeURIComponent(existente.id)}`, { method: "PUT", body: JSON.stringify({ stageId }) });
           }
           if (campos.length) {
             await this.crm(`/api/deals/${encodeURIComponent(existente.id)}/custom-fields`, { method: "PUT", body: JSON.stringify({ values: campos }) });
           }
-          return { telefone: item.telefone, status: "movido", contatoId: null, dealId: existente.id, motivo: null };
+          const falhaTag = await etiquetar(existente.id);
+          return { telefone: item.telefone, status: "movido", contatoId: null, dealId: existente.id, motivo: falhaTag };
         }
         const nome = texto(item.nome) || `+${normalizado}`;
-        const resposta = await this.crm<{ contact?: { id?: string }; deal?: { id?: string } | null; missingCustomFields?: { deal?: string[] } }>("/api/leads", {
+        const resposta = await this.crm<{ contact?: { id?: string; adUtmSource?: string | null }; deal?: { id?: string } | null; missingCustomFields?: { deal?: string[] } }>("/api/leads", {
           method: "POST",
           body: JSON.stringify({
-            contact: { name: nome, phone: `+${normalizado}`, lifecycleStage: "LEAD", source: input.origem },
-            deal: { stageId: input.stageId, title: `Negócio ${nome}`, customFields: campos },
+            contact: { name: nome, phone: `+${normalizado}`, lifecycleStage: "LEAD", source: input.origem, adUtmSource: UTM_SOURCE },
+            deal: { stageId, title: `Negócio ${nome}`, customFields: campos },
           }),
         });
+        const contatoId = resposta.contact?.id ?? null;
+        const dealId = resposta.deal?.id ?? null;
+        const avisos: string[] = [];
+        // O /api/leads pode ignorar adUtmSource; garante pelo PUT do contato.
+        if (contatoId && resposta.contact?.adUtmSource !== UTM_SOURCE) {
+          try {
+            await this.crm(`/api/contacts/${encodeURIComponent(contatoId)}`, { method: "PUT", body: JSON.stringify({ adUtmSource: UTM_SOURCE }) });
+          } catch (error) {
+            avisos.push(`utm_source não gravado: ${erroCrm(error, "falha no CRM").message}`);
+          }
+        }
+        const falhaTag = await etiquetar(dealId);
+        if (falhaTag) avisos.push(falhaTag);
         const faltando = resposta.missingCustomFields?.deal ?? [];
-        return {
-          telefone: item.telefone,
-          status: "criado",
-          contatoId: resposta.contact?.id ?? null,
-          dealId: resposta.deal?.id ?? null,
-          motivo: faltando.length ? `Campos não encontrados no CRM: ${faltando.join(", ")}.` : null,
-        };
+        if (faltando.length) avisos.push(`Campos não encontrados no CRM: ${faltando.join(", ")}.`);
+        return { telefone: item.telefone, status: "criado", contatoId, dealId, motivo: avisos.length ? avisos.join(" ") : null };
       } catch (error) {
         const erro = erroCrm(error, "Falha ao criar no CRM.");
         return { telefone: item.telefone, status: "erro", contatoId: null, dealId: null, motivo: erro.message };

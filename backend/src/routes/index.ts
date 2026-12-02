@@ -913,7 +913,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     schema: {
       tags: ["disparador"],
       body: z.object({
-        stageId: z.string().trim().min(1, "Escolha a fase."),
+        tag: z.string().trim().max(80).optional(),
         moverExistentes: z.boolean().default(false),
         itens: z.array(z.object({
           telefone: z.string().trim().min(1).max(40),

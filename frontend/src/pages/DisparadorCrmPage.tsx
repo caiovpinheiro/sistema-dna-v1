@@ -11,7 +11,9 @@ export const DISPARADOR_INFOJOBS_URL = "https://dnaworkia-disparador-infojobs.vk
 type Fase = { id: string; nome: string; ganho: boolean; perdido: boolean };
 type Funil = { id: string; nome: string; padrao: boolean; fases: Fase[] };
 type Campo = { id: string; nome: string; rotulo: string; tipo: string };
-type Config = { funis: Funil[]; campos: Campo[]; disparo: { canalConfigurado: boolean; templates: string[] } };
+type Destino = { funilId: string; funil: string; faseId: string; fase: string };
+type Tag = { id: string; nome: string };
+type Config = { funis: Funil[]; destino: Destino | null; tags: Tag[]; campos: Campo[]; disparo: { canalConfigurado: boolean; templates: string[] } };
 type Deal = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
 type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: Deal[] };
 type ResultadoCriar = { telefone: string; status: "criado" | "movido" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
@@ -87,16 +89,16 @@ export function DisparadorCrmPage() {
   const [verificados, setVerificados] = useState<Verificado[] | null>(null);
   const [filtro, setFiltro] = useState<"" | "crm" | "novo" | "invalido">("");
   const [marcados, setMarcados] = useState<string[]>([]);
-  const [funilId, setFunilId] = useState("");
-  const [faseId, setFaseId] = useState("");
+  const [tag, setTag] = useState("");
   const [mover, setMover] = useState(true);
   const [resultados, setResultados] = useState<Record<string, ResultadoCriar>>({});
   const [template, setTemplate] = useState("");
   const [idioma, setIdioma] = useState("pt_BR");
   const [aviso, setAviso] = useState<{ tom: "info" | "erro"; texto: string } | null>(null);
 
-  const funil = cfg?.funis.find((item) => item.id === (funilId || cfg.funis.find((f) => f.padrao)?.id || cfg.funis[0]?.id));
-  const fase = funil?.fases.find((item) => item.id === faseId);
+  // Destino fixo: o backend sempre cria em Candidaturas > Ativações.
+  const destino = cfg?.destino ?? null;
+  const tagNova = Boolean(tag.trim()) && !(cfg?.tags ?? []).some((item) => item.nome.toLowerCase() === tag.trim().toLowerCase());
 
   const lerArquivo = useMutation({
     mutationFn: async (arquivo: File) => api<Planilha>("/api/v1/disparo-crm/planilha", { method: "POST", body: JSON.stringify({ arquivo: { nome: arquivo.name, base64: await lerBase64(arquivo) } }) }),
@@ -154,12 +156,12 @@ export function DisparadorCrmPage() {
   const criar = useMutation({
     mutationFn: () => api<ResultadoCriar[]>("/api/v1/disparo-crm/criar", {
       method: "POST",
-      body: JSON.stringify({ stageId: faseId, moverExistentes: mover, itens: selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] })) }),
+      body: JSON.stringify({ tag: tag.trim() || undefined, moverExistentes: mover, itens: selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] })) }),
     }),
     onSuccess: (resposta) => {
       setResultados((atual) => ({ ...atual, ...Object.fromEntries(resposta.data.map((item) => [item.telefone, item])) }));
       const n = (s: ResultadoCriar["status"]) => resposta.data.filter((item) => item.status === s).length;
-      setAviso({ tom: n("erro") ? "erro" : "info", texto: `${n("criado")} criado(s), ${n("movido")} movido(s) para "${fase?.nome}", ${n("ja_estava")} já tinham deal aberto${n("erro") ? `, ${n("erro")} com erro (veja na tabela)` : ""}.` });
+      setAviso({ tom: n("erro") ? "erro" : "info", texto: `${n("criado")} criado(s), ${n("movido")} movido(s) para "${destino?.fase ?? "Ativações"}", ${n("ja_estava")} já tinham deal aberto${n("erro") ? `, ${n("erro")} com erro (veja na tabela)` : ""}.` });
     },
     onError: (error) => setAviso({ tom: "erro", texto: error.message }),
   });
@@ -190,7 +192,7 @@ export function DisparadorCrmPage() {
       {modalConfirmacao}
       <CabecalhoPagina
         titulo="Disparador pelo CRM"
-        descricao="Confira telefones no Bwipo, crie ou mova os deals na fase escolhida (com os campos da planilha) e dispare o template de WhatsApp para os selecionados."
+        descricao="Confira telefones no Bwipo, crie os deals em Candidaturas › Ativações (utm_source disparador, com a etiqueta escolhida e os campos da planilha) e dispare o template de WhatsApp para os selecionados."
         acoes={<a href={DISPARADOR_INFOJOBS_URL} target="_blank" rel="noreferrer"><Button type="button" variant="secondary"><ExternalLink size={16} /> Abrir disparador Infojobs</Button></a>}
       />
       {config.isError ? <Alerta>{config.error instanceof ApiError ? config.error.message : "Não foi possível ler o CRM."}</Alerta> : null}
@@ -255,7 +257,7 @@ export function DisparadorCrmPage() {
           <Passo
             numero={2}
             titulo="Quem já está no CRM"
-            texto="Marque quem vai receber. Novos são criados no passo 3; quem já tem deal aberto no funil pode ser movido para a fase."
+            texto="Marque quem vai receber. Novos são criados no passo 3; quem já tem deal aberto em Candidaturas pode ser movido para Ativações."
             acoes={<FiltroChips rotulo="Filtrar resultado" valor={filtro} onChange={setFiltro} opcoes={[{ id: "", rotulo: "Todos", contagem: verificados.length }, { id: "crm", rotulo: "No CRM", contagem: contagem.crm }, { id: "novo", rotulo: "Novos", contagem: contagem.novo }, { id: "invalido", rotulo: "Inválidos", contagem: contagem.invalido }]} />}
           >
             <div className="overflow-x-auto">
@@ -302,22 +304,25 @@ export function DisparadorCrmPage() {
 
           <aside className="grid gap-4 xl:sticky xl:top-0">
             <Passo numero={3} titulo="Criar e ativar" texto={`${selecionados.length} telefone(s) marcado(s).`}>
-              <Field label="Funil">
-                <Select value={funil?.id ?? ""} onChange={(event) => { setFunilId(event.target.value); setFaseId(""); }} disabled={!cfg}>
-                  {(cfg?.funis ?? []).map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
-                </Select>
+              <div className="rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-sm">
+                <p className="text-xs font-semibold uppercase tracking-wide text-cyan-800">Destino do deal</p>
+                {destino ? (
+                  <p className="font-semibold text-navy-900">{destino.funil} › {destino.fase}</p>
+                ) : cfg ? (
+                  <p className="font-semibold text-rose-700">Funil "Candidaturas" com a etapa "Ativações" não encontrado no CRM.</p>
+                ) : <p className="text-slate-500">Lendo o CRM…</p>}
+                <p className="text-xs text-slate-600">utm_source: <span className="font-mono">disparador</span></p>
+              </div>
+              <Field label="Etiqueta do deal (opcional)">
+                <Input list="tags-disparo" placeholder="Escolha ou digite uma etiqueta" value={tag} onChange={(event) => setTag(event.target.value)} maxLength={80} disabled={!cfg} />
               </Field>
-              <Field label="Fase de criação">
-                <Select value={faseId} onChange={(event) => setFaseId(event.target.value)} disabled={!funil}>
-                  <option value="">Escolha a fase</option>
-                  {(funil?.fases ?? []).filter((item) => !item.ganho && !item.perdido).map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
-                </Select>
-              </Field>
+              <datalist id="tags-disparo">{(cfg?.tags ?? []).map((item) => <option key={item.id} value={item.nome} />)}</datalist>
+              {tagNova ? <p className="-mt-2 text-xs text-amber-700">A etiqueta "{tag.trim()}" não existe no CRM e será criada.</p> : null}
               <label className="flex items-start gap-2 text-sm text-slate-700">
                 <input type="checkbox" className="mt-0.5 h-4 w-4 accent-cyan-700" checked={mover} onChange={(event) => setMover(event.target.checked)} />
-                <span>Quem já tem deal aberto neste funil vai para esta fase (sem criar outro)</span>
+                <span>Quem já tem deal aberto em Candidaturas vai para Ativações (sem criar outro)</span>
               </label>
-              <Button type="button" className="w-full" disabled={ocupado || !faseId || !selecionados.length} onClick={() => criar.mutate()}>
+              <Button type="button" className="w-full" disabled={ocupado || !destino || !selecionados.length} onClick={() => criar.mutate()}>
                 {criar.isPending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />} {criar.isPending ? "Criando no CRM…" : `Criar/mover ${selecionados.length} no CRM`}
               </Button>
 
