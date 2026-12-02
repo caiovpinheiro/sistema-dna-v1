@@ -69,7 +69,7 @@ test("catálogo efetivo por usuário: cada um vê só as ferramentas dos seus m�
   // Indicadores gerenciais: restritos à administração por padrão; a página (contratacoes) sozinha não basta, exige a permissão individual gestao:indicadores.
   assert.ok(!a.includes("consultar_indicadores_contratacoes"), "sem a permissão gestao:indicadores");
   assert.ok(!a.includes("consultar_dashboard") && !a.includes("consultar_origem_candidatos"), "sem a página painel");
-  assert.deepEqual(await nomesDoCatalogo(tBia), ["buscar_conhecimento", "buscar_empresas", "consultar_documento", "consultar_empresa", "consultar_vagas_empresa", "listar_categorias_conhecimento", "listar_registros_autorizados"]); // + registros autorizados e base de conhecimento, que não exigem página (o acesso é por artigo)
+  assert.deepEqual(await nomesDoCatalogo(tBia), ["buscar_conhecimento", "buscar_empresas", "consultar_documento", "consultar_empresa", "consultar_vagas_empresa", "crm_conversa_candidato", "crm_desempenho", "crm_funil", "crm_meu_usuario", "crm_meus_atendimentos", "crm_sem_resposta", "listar_categorias_conhecimento", "listar_registros_autorizados"]); // + registros autorizados, base de conhecimento (o acesso é por artigo) e CRM (o acesso é pelo vínculo com o atendente), que não exigem página
   const todas = await nomesDoCatalogo(tAdm);
   assert.equal(todas.length, amb.app.mcp!.registro.nomes().length);
   assert.ok(todas.includes("consultar_metricas_clt") && todas.includes("consultar_metricas_estagio"));
