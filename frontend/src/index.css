@@ -360,3 +360,23 @@ button, a {
 .jev-forte { background: var(--jev-forte); }
 .jev-fraco { background: var(--jev-fraco); }
 .jev-marca { background: var(--jev-forte); box-shadow: 0 0 0 2px var(--jev-marca-borda); }
+
+/* Confirmação de login: halo que se espalha, círculo laranja que salta e check desenhado; depois o texto sai do desfoque. */
+.sucesso-check { position: relative; width: 104px; height: 104px; }
+.sucesso-circulo { position: relative; width: 100%; height: 100%; transform-origin: center; animation: sucesso-salto 620ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.sucesso-halo { position: absolute; inset: 0; border-radius: 9999px; background: #FFEBDA; animation: sucesso-halo 900ms ease-out both; }
+.sucesso-traco { stroke-dasharray: 80; stroke-dashoffset: 80; animation: sucesso-traco 420ms 480ms cubic-bezier(.65, 0, .35, 1) forwards; }
+@keyframes sucesso-salto { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+@keyframes sucesso-halo { 0% { transform: scale(0.4); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes sucesso-traco { to { stroke-dashoffset: 0; } }
+.texto-desfoque { display: inline-block; animation: texto-desfoque 650ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes texto-desfoque { 0% { opacity: 0; filter: blur(10px); transform: translateY(-8px); } 60% { opacity: 0.6; filter: blur(4px); transform: translateY(2px); } 100% { opacity: 1; filter: blur(0); transform: none; } }
+/* Com "reduzir movimento" (ex.: Windows com "Efeitos de animação" desligado): sem salto, halo nem deslocamento;
+   o círculo aparece suave, o check ainda se desenha e o texto ainda sai do desfoque no lugar. */
+@media (prefers-reduced-motion: reduce) {
+  .sucesso-circulo { animation: sucesso-aparece 400ms ease-out both; }
+  .sucesso-halo { animation: none; opacity: 0; }
+  .texto-desfoque { animation-name: texto-desfoque-parado; }
+}
+@keyframes sucesso-aparece { from { opacity: 0; } to { opacity: 1; } }
+@keyframes texto-desfoque-parado { from { opacity: 0; filter: blur(10px); } to { opacity: 1; filter: blur(0); } }
