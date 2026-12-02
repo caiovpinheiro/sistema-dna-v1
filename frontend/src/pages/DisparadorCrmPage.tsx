@@ -22,6 +22,17 @@ type Planilha = { colunas: string[]; linhas: string[][] };
 /** Uma linha a conferir: telefone e, quando vem da planilha, nome e valores dos campos personalizados. */
 type Linha = { telefone: string; nome: string; campos: Array<{ fieldId: string; value: string }> };
 
+/** Até 1000 telefones por vez; a tela manda ao servidor em lotes (o CRM aceita ~400 chamadas por minuto). */
+const LIMITE_TOTAL = 1000;
+const LOTE_VERIFICAR = 100;
+const LOTE_CRIAR = 50;
+
+function emLotes<T>(lista: T[], tamanho: number): T[][] {
+  const lotes: T[][] = [];
+  for (let i = 0; i < lista.length; i += tamanho) lotes.push(lista.slice(i, i + tamanho));
+  return lotes;
+}
+
 const USO_IGNORAR = "";
 const USO_TELEFONE = "__telefone";
 const USO_NOME = "__nome";
@@ -93,6 +104,7 @@ export function DisparadorCrmPage() {
   const [resultados, setResultados] = useState<Record<string, ResultadoCriar>>({});
   const [template, setTemplate] = useState("");
   const [idioma, setIdioma] = useState("pt_BR");
+  const [progresso, setProgresso] = useState<{ feitos: number; total: number } | null>(null);
   const [aviso, setAviso] = useState<{ tom: "info" | "erro"; texto: string } | null>(null);
 
   // Destino fixo: o backend sempre cria em Candidaturas > Ativações.
@@ -111,7 +123,20 @@ export function DisparadorCrmPage() {
   });
 
   const verificar = useMutation({
-    mutationFn: (lista: Linha[]) => api<Verificado[]>("/api/v1/disparo-crm/verificar", { method: "POST", body: JSON.stringify({ telefones: lista.map((linha) => linha.telefone).join("\n") }) }),
+    mutationFn: async (lista: Linha[]) => {
+      const todos: Verificado[] = [];
+      setProgresso({ feitos: 0, total: lista.length });
+      try {
+        for (const lote of emLotes(lista, LOTE_VERIFICAR)) {
+          const resposta = await api<Verificado[]>("/api/v1/disparo-crm/verificar", { method: "POST", body: JSON.stringify({ telefones: lote.map((linha) => linha.telefone).join("\n") }) });
+          todos.push(...resposta.data);
+          setProgresso({ feitos: Math.min(todos.length, lista.length), total: lista.length });
+        }
+      } finally {
+        setProgresso(null);
+      }
+      return { data: todos };
+    },
     onSuccess: (resposta) => {
       setVerificados(resposta.data);
       setResultados({});
@@ -139,7 +164,15 @@ export function DisparadorCrmPage() {
       }));
     }
     if (!lista.length) return setAviso({ tom: "erro", texto: modo === "colar" ? "Cole ao menos um telefone com DDD." : "A coluna de telefone está vazia." });
-    if (lista.length > 300) return setAviso({ tom: "erro", texto: `São ${lista.length} telefones; confira até 300 por vez.` });
+    // Mesmo número em formatos diferentes vira uma linha só (a primeira).
+    const vistos = new Set<string>();
+    lista = lista.filter((linha) => {
+      const digitos = linha.telefone.replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+      if (!digitos || vistos.has(digitos)) return false;
+      vistos.add(digitos);
+      return true;
+    });
+    if (lista.length > LIMITE_TOTAL) return setAviso({ tom: "erro", texto: `São ${lista.length} telefones; confira até ${LIMITE_TOTAL} por vez.` });
     setLinhas(lista);
     verificar.mutate(lista);
   }
@@ -153,12 +186,24 @@ export function DisparadorCrmPage() {
   const contatosParaDisparo = [...new Set(selecionados.map((item) => resultados[item.telefone]?.contatoId ?? item.contato?.id ?? null).filter((id): id is string => Boolean(id)))];
 
   const criar = useMutation({
-    mutationFn: () => api<ResultadoCriar[]>("/api/v1/disparo-crm/criar", {
-      method: "POST",
-      body: JSON.stringify({ tag: tag.trim() || undefined, itens: selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] })) }),
-    }),
+    mutationFn: async () => {
+      const itens = selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] }));
+      const todos: ResultadoCriar[] = [];
+      setProgresso({ feitos: 0, total: itens.length });
+      try {
+        for (const lote of emLotes(itens, LOTE_CRIAR)) {
+          const resposta = await api<ResultadoCriar[]>("/api/v1/disparo-crm/criar", { method: "POST", body: JSON.stringify({ tag: tag.trim() || undefined, itens: lote }) });
+          todos.push(...resposta.data);
+          // Mostra o resultado de cada lote na tabela enquanto os próximos são criados.
+          setResultados((atual) => ({ ...atual, ...Object.fromEntries(resposta.data.map((item) => [item.telefone, item])) }));
+          setProgresso({ feitos: todos.length, total: itens.length });
+        }
+      } finally {
+        setProgresso(null);
+      }
+      return { data: todos };
+    },
     onSuccess: (resposta) => {
-      setResultados((atual) => ({ ...atual, ...Object.fromEntries(resposta.data.map((item) => [item.telefone, item])) }));
       const n = (s: ResultadoCriar["status"]) => resposta.data.filter((item) => item.status === s).length;
       setAviso({ tom: n("erro") ? "erro" : "info", texto: `${n("criado")} criado(s) em "${destino?.fase ?? "Ativações"}", ${n("ja_estava")} já tinham deal (não mexidos)${n("erro") ? `, ${n("erro")} com erro (veja na tabela)` : ""}.` });
     },
@@ -197,7 +242,7 @@ export function DisparadorCrmPage() {
       {config.isError ? <Alerta>{config.error instanceof ApiError ? config.error.message : "Não foi possível ler o CRM."}</Alerta> : null}
       {aviso ? <Alerta tom={aviso.tom}>{aviso.texto}</Alerta> : null}
 
-      <Passo numero={1} titulo="Telefones" texto="Cole os números ou importe uma planilha (.xlsx ou .csv). Até 300 por vez.">
+      <Passo numero={1} titulo="Telefones" texto="Cole os números ou importe uma planilha (.xlsx ou .csv). Até 1000 por vez.">
         <FiltroChips rotulo="Origem dos telefones" valor={modo} onChange={setModo} opcoes={[{ id: "colar", rotulo: "Colar telefones" }, { id: "planilha", rotulo: "Importar planilha" }]} />
         {modo === "colar" ? (
           <Field label="Telefones com DDD (um por linha, ou separados por vírgula)">
@@ -246,7 +291,7 @@ export function DisparadorCrmPage() {
         )}
         <div className="flex justify-end">
           <Button type="button" disabled={ocupado || (modo === "planilha" && !planilha)} onClick={conferir}>
-            {verificar.isPending ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />} {verificar.isPending ? "Conferindo no CRM…" : "Conferir no CRM"}
+            {verificar.isPending ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />} {verificar.isPending ? `Conferindo no CRM… ${progresso ? `${progresso.feitos}/${progresso.total}` : ""}` : "Conferir no CRM"}
           </Button>
         </div>
       </Passo>
@@ -319,7 +364,7 @@ export function DisparadorCrmPage() {
               {tagNova ? <p className="-mt-2 text-xs text-amber-700">A etiqueta "{tag.trim()}" não existe no CRM e será criada.</p> : null}
               <p className="text-xs text-slate-500">Quem já tem deal (aberto ou ganho, em qualquer funil) não é criado nem movido. Só quem não tem deal, ou só tem perdidos, ganha deal novo.</p>
               <Button type="button" className="w-full" disabled={ocupado || !destino || !selecionados.length} onClick={() => criar.mutate()}>
-                {criar.isPending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />} {criar.isPending ? "Criando no CRM…" : `Criar ${selecionados.length} no CRM`}
+                {criar.isPending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />} {criar.isPending ? `Criando no CRM… ${progresso ? `${progresso.feitos}/${progresso.total}` : ""}` : `Criar ${selecionados.length} no CRM`}
               </Button>
 
               <div className="grid gap-3 border-t border-slate-200 pt-4">
