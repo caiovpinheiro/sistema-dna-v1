@@ -50,36 +50,37 @@ test("verificar: existe, não existe e telefone inválido", async () => {
   assert.equal(ruim.valido, false);
 });
 
-const PIPELINES_COM_OUTRO = [{ id: "p0", name: "B2B", stages: [{ id: "x1", name: "Ativações", position: 0 }] }, ...PIPELINES];
+const PIPELINES_COM_OUTRO = [{ id: "p0", name: "B2B", stages: [{ id: "x1", name: "Ativações", position: 0 }, { id: "x9", name: "Perdido", position: 9, isLost: true }] }, ...PIPELINES];
 
-test("criar: sempre em Candidaturas > Ativações, utm_source disparador, tag no deal; move ou mantém sem duplicar", async () => {
+test("criar: só quem não tem deal ou só tem perdidos; sempre em Candidaturas > Ativações com utm e etiqueta", async () => {
   const { crm, chamadas } = crmFalso((path, init) => {
     if (path === "/api/pipelines") return PIPELINES_COM_OUTRO;
     if (path.startsWith("/api/custom-fields")) return [];
     if (path === "/api/tags" && (init?.method ?? "GET") === "GET") return [{ id: "t1", name: "Ativação Dezembro" }];
-    if (path.startsWith("/api/deals?contactPhone=5511970350419")) return { items: [{ id: "d9", stage: { id: "s1", name: "Lead de Entrada" } }] };
+    // aberto em outro funil
+    if (path.startsWith("/api/deals?contactPhone=5511970350419")) return { items: [{ id: "d9", status: "OPEN", stage: { id: "x1", name: "Ativações", pipeline: { id: "p0", name: "B2B" } } }] };
+    // ganho
+    if (path.startsWith("/api/deals?contactPhone=5521999990000")) return { items: [{ id: "d8", status: "WON", stage: { id: "s1", name: "Ganho" } }] };
+    // só perdidos (por status e por fase de perda)
+    if (path.startsWith("/api/deals?contactPhone=5541984941906")) return { items: [{ id: "d7", status: "LOST" }, { id: "d6", status: "OPEN", stage: { id: "x9", name: "Perdido" } }] };
     if (path.startsWith("/api/deals?")) return { items: [] };
     if (path === "/api/leads") return { contact: { id: "c2" }, deal: { id: "d2" } };
     return {};
   });
-  const servico = new DisparadorService(crm, {});
-  const itens = [{ telefone: "41984941906", nome: "Talita", campos: [{ fieldId: "f1", value: "Atendente" }, { fieldId: "f2", value: " " }] }, { telefone: "11970350419" }, { telefone: "abc" }];
-  const r = await servico.criar({ itens, moverExistentes: true, origem: "teste", tag: "ativacao dezembro" });
-  assert.deepEqual(r.map((x) => x.status), ["criado", "movido", "erro"]);
-  assert.deepEqual(r.map((x) => x.motivo), [null, null, "Telefone inválido (use DDD + número)."]);
-  const lead = chamadas.find((c) => c.path === "/api/leads");
-  assert.deepEqual(lead?.corpo, { contact: { name: "Talita", phone: "+5541984941906", lifecycleStage: "LEAD", source: "teste", adUtmSource: "disparador" }, deal: { stageId: "s2", title: "Negócio Talita", customFields: [{ fieldId: "f1", value: "Atendente" }] } });
+  const itens = [{ telefone: "41984941906", nome: "Talita", campos: [{ fieldId: "f1", value: "Atendente" }, { fieldId: "f2", value: " " }] }, { telefone: "11970350419" }, { telefone: "21999990000" }, { telefone: "abc" }];
+  const r = await new DisparadorService(crm, {}).criar({ itens, origem: "teste", tag: "ativacao dezembro" });
+  assert.deepEqual(r.map((x) => x.status), ["criado", "ja_estava", "ja_estava", "erro"]);
+  assert.equal(r[0].motivo, null);
+  assert.equal(r[1].motivo, "Já tem deal em Ativações · B2B; nada foi alterado.");
+  const lead = chamadas.filter((c) => c.path === "/api/leads");
+  assert.equal(lead.length, 1);
+  assert.deepEqual(lead[0].corpo, { contact: { name: "Talita", phone: "+5541984941906", lifecycleStage: "LEAD", source: "teste", adUtmSource: "disparador" }, deal: { stageId: "s2", title: "Negócio Talita", customFields: [{ fieldId: "f1", value: "Atendente" }] } });
   assert.ok(chamadas.some((c) => c.path === "/api/contacts/c2" && c.metodo === "PUT" && JSON.stringify(c.corpo) === '{"adUtmSource":"disparador"}'));
-  assert.ok(chamadas.some((c) => c.path === "/api/deals/d9" && c.metodo === "PUT" && JSON.stringify(c.corpo) === '{"stageId":"s2"}'));
-  assert.ok(chamadas.some((c) => c.path.includes("pipelineId=p1")));
-  // A etiqueta existente (achada sem acento/maiúsculas) vai para o deal criado e para o movido; nenhuma é criada.
+  // Nada é movido nem alterado em quem já tem deal.
+  assert.equal(chamadas.some((c) => c.metodo === "PUT" && c.path.startsWith("/api/deals/")), false);
   const tags = chamadas.filter((c) => c.path.startsWith("/api/deals/") && c.path.endsWith("/tags"));
-  assert.deepEqual(new Set(tags.map((c) => c.path)), new Set(["/api/deals/d2/tags", "/api/deals/d9/tags"]));
-  assert.ok(tags.every((c) => c.metodo === "POST" && JSON.stringify(c.corpo) === '{"tagId":"t1"}'));
+  assert.deepEqual(tags.map((c) => [c.path, c.corpo]), [["/api/deals/d2/tags", { tagId: "t1" }]]);
   assert.equal(chamadas.some((c) => c.path === "/api/tags" && c.metodo === "POST"), false);
-
-  const semMover = await servico.criar({ itens: [{ telefone: "11970350419" }], moverExistentes: false, origem: "teste" });
-  assert.equal(semMover[0].status, "ja_estava");
 });
 
 test("criar: etiqueta nova é criada; sem Candidaturas > Ativações recusa", async () => {
@@ -91,7 +92,7 @@ test("criar: etiqueta nova é criada; sem Candidaturas > Ativações recusa", as
     if (path === "/api/leads") return { contact: { id: "c3", adUtmSource: "disparador" }, deal: { id: "d3" } };
     return {};
   });
-  const r = await new DisparadorService(crm, {}).criar({ itens: [{ telefone: "41984941906" }], moverExistentes: false, origem: "teste", tag: "lote-teste" });
+  const r = await new DisparadorService(crm, {}).criar({ itens: [{ telefone: "41984941906" }], origem: "teste", tag: "lote-teste" });
   assert.equal(r[0].status, "criado");
   assert.deepEqual(chamadas.find((c) => c.path === "/api/tags" && c.metodo === "POST")?.corpo, { name: "lote-teste", color: "#0e7490" });
   assert.ok(chamadas.some((c) => c.path === "/api/deals/d3/tags"));
@@ -99,7 +100,7 @@ test("criar: etiqueta nova é criada; sem Candidaturas > Ativações recusa", as
   assert.equal(chamadas.some((c) => c.path === "/api/contacts/c3"), false);
 
   const { crm: semDestino } = crmFalso((path) => (path === "/api/pipelines" ? [{ id: "p0", name: "B2B", stages: [{ id: "x1", name: "Prospect" }] }] : []));
-  await assert.rejects(new DisparadorService(semDestino, {}).criar({ itens: [{ telefone: "41984941906" }], moverExistentes: false, origem: "t" }), /Candidaturas/);
+  await assert.rejects(new DisparadorService(semDestino, {}).criar({ itens: [{ telefone: "41984941906" }], origem: "t" }), /Candidaturas/);
 });
 
 test("disparar: etiqueta nos contatos, campanha filtrada pela etiqueta e lançamento", async () => {

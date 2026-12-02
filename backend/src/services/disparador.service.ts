@@ -15,7 +15,7 @@ type Lista<T> = { items?: T[] };
 export type DealResumo = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
 export type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: DealResumo[] };
 export type ItemCriar = { telefone: string; nome?: string; campos?: Array<{ fieldId: string; value: string }> };
-export type ResultadoCriar = { telefone: string; status: "criado" | "movido" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
+export type ResultadoCriar = { telefone: string; status: "criado" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
 
 /** Destino fixo dos deals criados pelo disparador: funil "Candidaturas", etapa "Ativações". */
 export const DESTINO = { funil: "Candidaturas", fase: "Ativações" };
@@ -171,15 +171,17 @@ export class DisparadorService {
 
   /**
    * Cria contato + deal SEMPRE no funil "Candidaturas", etapa "Ativações" (POST /api/leads, idempotente pelo
-   * telefone), com utm_source "disparador" no contato e a etiqueta escolhida no deal. Se o contato já tem deal
-   * aberto em Candidaturas: move para Ativações (quando pedido) ou deixa como está, sem duplicar.
+   * telefone), com utm_source "disparador" no contato e a etiqueta escolhida no deal. Quem já tem algum deal que
+   * não esteja perdido (em qualquer funil, aberto ou ganho) fica como está: nada é criado, movido ou etiquetado.
    */
-  async criar(input: { itens: ItemCriar[]; moverExistentes: boolean; origem: string; tag?: string }): Promise<ResultadoCriar[]> {
+  async criar(input: { itens: ItemCriar[]; origem: string; tag?: string }): Promise<ResultadoCriar[]> {
     if (input.itens.length > LIMITE_LISTA) throw new AppError(422, "LISTA_GRANDE", `Envie até ${LIMITE_LISTA} contatos por vez.`);
     const config = await this.configuracao();
     const destino = config.destino;
     if (!destino) throw new AppError(422, "DESTINO_NAO_ENCONTRADO", `Não achei o funil "${DESTINO.funil}" com a etapa "${DESTINO.fase}" no CRM.`);
     const stageId = destino.faseId;
+    const fasesPerdidas = new Set(config.funis.flatMap((f) => f.fases.filter((fase) => fase.perdido).map((fase) => fase.id)));
+    const perdido = (deal: CrmDeal) => texto(deal.status).toUpperCase() === "LOST" || fasesPerdidas.has(texto(deal.stage?.id));
     const nomeTag = texto(input.tag);
     let tag: { id: string; nome: string } | null = null;
     if (nomeTag) {
@@ -203,18 +205,11 @@ export class DisparadorService {
       if (!normalizado) return { telefone: item.telefone, status: "erro", contatoId: null, dealId: null, motivo: "Telefone inválido (use DDD + número)." };
       const campos = (item.campos ?? []).filter((campo) => campo.fieldId && texto(campo.value));
       try {
-        const abertos = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&status=OPEN&pipelineId=${encodeURIComponent(destino.funilId)}&perPage=1`);
-        const existente = abertos.items?.[0];
-        if (existente) {
-          if (!input.moverExistentes) return { telefone: item.telefone, status: "ja_estava", contatoId: null, dealId: existente.id, motivo: `Já tem deal aberto em ${texto(existente.stage?.name) || destino.funil}.` };
-          if (existente.stage?.id !== stageId) {
-            await this.crm(`/api/deals/${encodeURIComponent(existente.id)}`, { method: "PUT", body: JSON.stringify({ stageId }) });
-          }
-          if (campos.length) {
-            await this.crm(`/api/deals/${encodeURIComponent(existente.id)}/custom-fields`, { method: "PUT", body: JSON.stringify({ values: campos }) });
-          }
-          const falhaTag = await etiquetar(existente.id);
-          return { telefone: item.telefone, status: "movido", contatoId: null, dealId: existente.id, motivo: falhaTag };
+        const deals = await this.crm<Lista<CrmDeal>>(`/api/deals?contactPhone=${normalizado}&perPage=50`);
+        const ativo = (deals.items ?? []).find((deal) => !perdido(deal));
+        if (ativo) {
+          const onde = [texto(ativo.stage?.name), texto(ativo.stage?.pipeline?.name)].filter(Boolean).join(" · ");
+          return { telefone: item.telefone, status: "ja_estava", contatoId: null, dealId: ativo.id, motivo: `Já tem deal${onde ? ` em ${onde}` : ""}; nada foi alterado.` };
         }
         const nome = texto(item.nome) || `+${normalizado}`;
         const resposta = await this.crm<{ contact?: { id?: string; adUtmSource?: string | null }; deal?: { id?: string } | null; missingCustomFields?: { deal?: string[] } }>("/api/leads", {

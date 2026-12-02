@@ -16,7 +16,7 @@ type Tag = { id: string; nome: string };
 type Config = { funis: Funil[]; destino: Destino | null; tags: Tag[]; campos: Campo[]; disparo: { canalConfigurado: boolean; templates: string[] } };
 type Deal = { id: string; titulo: string; status: string; etapa: string; etapaId: string; funil: string; funilId: string };
 type Verificado = { telefone: string; normalizado: string | null; valido: boolean; existe: boolean; contato: { id: string; nome: string } | null; deals: Deal[] };
-type ResultadoCriar = { telefone: string; status: "criado" | "movido" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
+type ResultadoCriar = { telefone: string; status: "criado" | "ja_estava" | "erro"; contatoId: string | null; dealId: string | null; motivo: string | null };
 type Planilha = { colunas: string[]; linhas: string[][] };
 
 /** Uma linha a conferir: telefone e, quando vem da planilha, nome e valores dos campos personalizados. */
@@ -54,8 +54,8 @@ function telefoneBonito(normalizado: string | null, bruto: string) {
   return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : normalizado;
 }
 
-const ROTULO_RESULTADO: Record<ResultadoCriar["status"], string> = { criado: "Criado", movido: "Movido para a fase", ja_estava: "Já tinha deal", erro: "Erro" };
-const TOM_RESULTADO: Record<ResultadoCriar["status"], string> = { criado: "ativa", movido: "aberta", ja_estava: "pausada", erro: "recusado" };
+const ROTULO_RESULTADO: Record<ResultadoCriar["status"], string> = { criado: "Criado", ja_estava: "Já tem deal", erro: "Erro" };
+const TOM_RESULTADO: Record<ResultadoCriar["status"], string> = { criado: "ativa", ja_estava: "pausada", erro: "recusado" };
 
 function Passo({ numero, titulo, texto, children, acoes }: { numero: number; titulo: string; texto: string; children: ReactNode; acoes?: ReactNode }) {
   return (
@@ -90,7 +90,6 @@ export function DisparadorCrmPage() {
   const [filtro, setFiltro] = useState<"" | "crm" | "novo" | "invalido">("");
   const [marcados, setMarcados] = useState<string[]>([]);
   const [tag, setTag] = useState("");
-  const [mover, setMover] = useState(true);
   const [resultados, setResultados] = useState<Record<string, ResultadoCriar>>({});
   const [template, setTemplate] = useState("");
   const [idioma, setIdioma] = useState("pt_BR");
@@ -156,12 +155,12 @@ export function DisparadorCrmPage() {
   const criar = useMutation({
     mutationFn: () => api<ResultadoCriar[]>("/api/v1/disparo-crm/criar", {
       method: "POST",
-      body: JSON.stringify({ tag: tag.trim() || undefined, moverExistentes: mover, itens: selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] })) }),
+      body: JSON.stringify({ tag: tag.trim() || undefined, itens: selecionados.map((item) => ({ telefone: item.telefone, nome: porTelefone.get(item.telefone)?.nome || item.contato?.nome || undefined, campos: porTelefone.get(item.telefone)?.campos ?? [] })) }),
     }),
     onSuccess: (resposta) => {
       setResultados((atual) => ({ ...atual, ...Object.fromEntries(resposta.data.map((item) => [item.telefone, item])) }));
       const n = (s: ResultadoCriar["status"]) => resposta.data.filter((item) => item.status === s).length;
-      setAviso({ tom: n("erro") ? "erro" : "info", texto: `${n("criado")} criado(s), ${n("movido")} movido(s) para "${destino?.fase ?? "Ativações"}", ${n("ja_estava")} já tinham deal aberto${n("erro") ? `, ${n("erro")} com erro (veja na tabela)` : ""}.` });
+      setAviso({ tom: n("erro") ? "erro" : "info", texto: `${n("criado")} criado(s) em "${destino?.fase ?? "Ativações"}", ${n("ja_estava")} já tinham deal (não mexidos)${n("erro") ? `, ${n("erro")} com erro (veja na tabela)` : ""}.` });
     },
     onError: (error) => setAviso({ tom: "erro", texto: error.message }),
   });
@@ -257,7 +256,7 @@ export function DisparadorCrmPage() {
           <Passo
             numero={2}
             titulo="Quem já está no CRM"
-            texto="Marque quem vai receber. Novos são criados no passo 3; quem já tem deal aberto em Candidaturas pode ser movido para Ativações."
+            texto="Marque quem vai receber. No passo 3 só é criado deal para quem não tem nenhum ou só tem deals perdidos; quem já tem deal fica como está."
             acoes={<FiltroChips rotulo="Filtrar resultado" valor={filtro} onChange={setFiltro} opcoes={[{ id: "", rotulo: "Todos", contagem: verificados.length }, { id: "crm", rotulo: "No CRM", contagem: contagem.crm }, { id: "novo", rotulo: "Novos", contagem: contagem.novo }, { id: "invalido", rotulo: "Inválidos", contagem: contagem.invalido }]} />}
           >
             <div className="overflow-x-auto">
@@ -318,12 +317,9 @@ export function DisparadorCrmPage() {
               </Field>
               <datalist id="tags-disparo">{(cfg?.tags ?? []).map((item) => <option key={item.id} value={item.nome} />)}</datalist>
               {tagNova ? <p className="-mt-2 text-xs text-amber-700">A etiqueta "{tag.trim()}" não existe no CRM e será criada.</p> : null}
-              <label className="flex items-start gap-2 text-sm text-slate-700">
-                <input type="checkbox" className="mt-0.5 h-4 w-4 accent-cyan-700" checked={mover} onChange={(event) => setMover(event.target.checked)} />
-                <span>Quem já tem deal aberto em Candidaturas vai para Ativações (sem criar outro)</span>
-              </label>
+              <p className="text-xs text-slate-500">Quem já tem deal (aberto ou ganho, em qualquer funil) não é criado nem movido. Só quem não tem deal, ou só tem perdidos, ganha deal novo.</p>
               <Button type="button" className="w-full" disabled={ocupado || !destino || !selecionados.length} onClick={() => criar.mutate()}>
-                {criar.isPending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />} {criar.isPending ? "Criando no CRM…" : `Criar/mover ${selecionados.length} no CRM`}
+                {criar.isPending ? <Loader2 size={16} className="animate-spin" /> : <UserPlus size={16} />} {criar.isPending ? "Criando no CRM…" : `Criar ${selecionados.length} no CRM`}
               </Button>
 
               <div className="grid gap-3 border-t border-slate-200 pt-4">

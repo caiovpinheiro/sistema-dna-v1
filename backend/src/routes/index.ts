@@ -930,7 +930,6 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       tags: ["disparador"],
       body: z.object({
         tag: z.string().trim().max(80).optional(),
-        moverExistentes: z.boolean().default(false),
         itens: z.array(z.object({
           telefone: z.string().trim().min(1).max(40),
           nome: z.string().trim().max(160).optional(),

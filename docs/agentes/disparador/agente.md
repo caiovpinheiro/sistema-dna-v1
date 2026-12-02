@@ -1,6 +1,6 @@
 # Agente — Disparador
 
-> Última revisão: 2026-12-02 (deal sempre em Candidaturas › Ativações, utm_source "disparador" e etiqueta escolhida no deal); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
+> Última revisão: 2026-12-02 (quem já tem deal não perdido não é criado nem movido; deal sempre em Candidaturas › Ativações, utm_source "disparador" e etiqueta escolhida no deal); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
 
 ## Para que serve
 
@@ -13,7 +13,7 @@ Grupo "Disparador" do menu, com duas opções:
 
 | Rota | Componente | Arquivo | O que mostra |
 |---|---|---|---|
-| `/disparador/crm` | `DisparadorCrmPage` | `frontend/src/pages/DisparadorCrmPage.tsx` | Cabeçalho padrão com o botão "Abrir disparador Infojobs". Bloco 1 "Telefones" com as abas Colar / Importar planilha; bloco 2 "Quem já está no CRM" (filtros Todos / No CRM / Novos / Inválidos, tabela com seleção, negócios abertos e a coluna Ação com o resultado); lateral "Criar e ativar" (destino fixo Candidaturas › Ativações só para leitura, etiqueta do deal com sugestões das etiquetas do CRM, "mover quem já tem negócio aberto") e "Disparar template de WhatsApp". |
+| `/disparador/crm` | `DisparadorCrmPage` | `frontend/src/pages/DisparadorCrmPage.tsx` | Cabeçalho padrão com o botão "Abrir disparador Infojobs". Bloco 1 "Telefones" com as abas Colar / Importar planilha; bloco 2 "Quem já está no CRM" (filtros Todos / No CRM / Novos / Inválidos, tabela com seleção, negócios abertos e a coluna Ação com o resultado); lateral "Criar e ativar" (destino fixo Candidaturas › Ativações só para leitura, etiqueta do deal com sugestões das etiquetas do CRM) e "Disparar template de WhatsApp". |
 | (menu) Infojobs | link `<a target="_blank">` | `frontend/src/components/shell.tsx` | `DISPARADOR_URL` |
 
 Importar planilha: aceita `.xlsx` e `.csv` (o `.xls` antigo é recusado com orientação). Depois do envio aparece uma tabela com cada coluna, um exemplo e um seletor: Ignorar, Telefone, Nome do contato ou um campo personalizado de negócio do CRM. A tela sugere o uso pelo nome da coluna (telefone/celular/whats, nome, nome ou rótulo do campo).
@@ -40,7 +40,7 @@ Backend
 | GET | `/api/v1/disparo-crm/config` | Funis com fases (CRM `GET /api/pipelines`), `destino` (ids de Candidaturas › Ativações, achados pelo nome, ou `null`), `tags` (`GET /api/tags`), campos personalizados de negócio (`GET /api/custom-fields?entity=deal`) e se há canal/templates configurados. |
 | POST | `/api/v1/disparo-crm/verificar` | `{ telefones: string }` (texto colado). Para cada telefone: normalizado, válido, contato (`GET /api/contacts?phone=`) e negócios abertos (`GET /api/deals?contactPhone=&status=OPEN`). Até 300 por vez. |
 | POST | `/api/v1/disparo-crm/planilha` | `{ arquivo: { nome, base64 } }` → `{ colunas, linhas }`. Limite 8 MB e 5000 linhas. Não grava nada. |
-| POST | `/api/v1/disparo-crm/criar` | `{ tag?, moverExistentes, itens: [{ telefone, nome?, campos? }] }` (até 300). Não recebe fase: o destino é sempre Candidaturas › Ativações. Quem já tem negócio aberto em Candidaturas: fica ("ja_estava") ou vai para Ativações (`PUT /api/deals/:id` + `PUT /api/deals/:id/custom-fields`, "movido"). Quem não tem: `POST /api/leads` (contato + negócio de uma vez, com `contact.adUtmSource: "disparador"`, "criado"); se o CRM não devolver o utm gravado, `PUT /api/contacts/:id { adUtmSource }`. Com `tag`: acha a etiqueta pelo nome (sem acento/maiúsculas) ou cria (`POST /api/tags`) e aplica no deal criado ou movido (`POST /api/deals/:id/tags { tagId }`). Falha de utm ou etiqueta vira aviso na coluna Ação, não erro. Erro de um item não para os outros. |
+| POST | `/api/v1/disparo-crm/criar` | `{ tag?, itens: [{ telefone, nome?, campos? }] }` (até 300). Não recebe fase: o destino é sempre Candidaturas › Ativações. Para cada telefone lê os deals do contato em todos os funis (`GET /api/deals?contactPhone=&perPage=50`). Se houver algum deal que não esteja perdido (status `LOST` ou fase de perda), aberto ou ganho, em qualquer funil: nada é criado, movido ou etiquetado ("ja_estava"). Sem deal, ou só com perdidos: `POST /api/leads` (contato + negócio de uma vez, com `contact.adUtmSource: "disparador"`, "criado"); se o CRM não devolver o utm gravado, `PUT /api/contacts/:id { adUtmSource }`. Com `tag`: acha a etiqueta pelo nome (sem acento/maiúsculas) ou cria (`POST /api/tags`) e aplica só no deal criado (`POST /api/deals/:id/tags { tagId }`). Falha de utm ou etiqueta vira aviso na coluna Ação, não erro. Erro de um item não para os outros. |
 | POST | `/api/v1/disparo-crm/disparar` | `{ contatoIds, template, idioma, nome }`. Cria a etiqueta `disparo-sistema-<data-hora>`, coloca nos contatos, cria a campanha (`POST /api/integrations/campaigns`, tipo TEMPLATE, filtro pela etiqueta) e lança (`/launch`). |
 
 ## Dados
@@ -56,7 +56,8 @@ Nada é gravado no banco do sistema; tudo vai para o CRM Bwipo. Variáveis de am
 - Telefones são normalizados para 55 + DDD + número; duplicados (mesmo número normalizado) viram um só; inválidos aparecem no filtro "Inválidos" e não podem ser selecionados.
 - O contato novo entra com `lifecycleStage: LEAD`, origem `DNA Work - disparador (<e-mail do usuário>)` e título do negócio "Negócio <nome>". O `POST /api/leads` é idempotente por telefone no CRM.
 - O deal é criado **somente** em Candidaturas › Ativações (`DESTINO` em `disparador.service.ts`, achado pelo nome sem acento/maiúsculas). Se o funil ou a etapa forem renomeados no CRM, a tela avisa e o botão de criar fica desligado.
-- O utm_source fica no contato (`adUtmSource`, valor `UTM_SOURCE = "disparador"`): o deal do Bwipo não tem campo de utm. Só é gravado no contato do deal criado; deal movido não muda o utm.
+- O utm_source fica no contato (`adUtmSource`, valor `UTM_SOURCE = "disparador"`): o deal do Bwipo não tem campo de utm. Só é gravado no contato do deal criado.
+- Quem já tem deal não perdido (aberto ou ganho, em qualquer funil) nunca é mexido: a tela não tem mais a opção de mover.
 - O disparo só usa contatos que existem no CRM (já existentes ou criados na mesma tela). O nome do template aceita só `a-z`, `0-9` e `_`.
 
 ## Cuidados ao mudar
@@ -69,7 +70,7 @@ Nada é gravado no banco do sistema; tudo vai para o CRM Bwipo. Variáveis de am
 
 ## Como testar
 
-- `cd backend && npm test` (arquivo `test/disparador.test.ts`: telefones colados, CSV e xlsx, verificar, criar em Candidaturas › Ativações com utm e etiqueta existente/nova, recusa sem o destino, disparar com e sem canal).
+- `cd backend && npm test` (arquivo `test/disparador.test.ts`: telefones colados, CSV e xlsx, verificar, criar em Candidaturas › Ativações com utm e etiqueta existente/nova, sem mexer em quem tem deal aberto/ganho e criando para quem só tem perdidos, recusa sem o destino, disparar com e sem canal).
 - Na tela, conferir que o passo 3 mostra "Candidaturas › Ativações"; criar um deal com um número seu e uma etiqueta; no Bwipo, ver o deal em Ativações com a etiqueta e o contato com utm_source "disparador".
 - Na tela, com um usuário com a página liberada: colar dois telefones (um existente, um novo), "Conferir no CRM", conferir os selos; importar um `.xlsx` com colunas Telefone/Nome/um campo, conferir as sugestões do mapeamento.
 - Criar e disparar gravam no CRM de produção: teste com um número seu e um funil de teste.
