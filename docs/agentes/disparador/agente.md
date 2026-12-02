@@ -1,6 +1,6 @@
 # Agente — Disparador
 
-> Última revisão: 2026-12-02 (conferência com uma chamada por telefone e janela de 350/min; filtros "Vão ganhar deal" / "Já têm deal" e Criar só com os marcados visíveis; sem disparo de template: a automação do CRM em Ativações manda a mensagem; até 1000 telefones, em lotes, com ritmo de chamadas ao CRM; quem já tem deal não perdido não é criado nem movido; deal sempre em Candidaturas › Ativações, utm_source "disparador" e etiqueta escolhida no deal); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
+> Última revisão: 2026-12-02 ("Escolher planilha" não espera a configuração do CRM, e a configuração não entra na fila de ritmo; conferência com uma chamada por telefone e janela de 350/min; filtros "Vão ganhar deal" / "Já têm deal" e Criar só com os marcados visíveis; sem disparo de template: a automação do CRM em Ativações manda a mensagem; até 1000 telefones, em lotes, com ritmo de chamadas ao CRM; quem já tem deal não perdido não é criado nem movido; deal sempre em Candidaturas › Ativações, utm_source "disparador" e etiqueta escolhida no deal); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-13 (commit "Disparador pelo CRM: conferir telefones, criar deals e disparar template.")
 
 ## Para que serve
 
@@ -60,6 +60,7 @@ Nada é gravado no banco do sistema; tudo vai para o CRM Bwipo. Variáveis de am
 
 ## Cuidados ao mudar
 
+- A configuração (funis, campos, etiquetas) usa `leitura` (direto, sem a janela de ritmo). Se passar pela fila, logo depois de uma conferência grande ela espera até 60s e a tela fica travada. O botão "Escolher planilha" não depende dela: as sugestões de coluna são preenchidas quando os campos chegam.
 - Deploy: `.github/workflows/deploy.yml` roda um por vez e pula commit que já não é o topo da `main`. Em 2026-12-02 o Actions atrasou, um build antigo foi publicado depois do novo e a tela voltou a mostrar o disparo de template.
 - Não recrie disparo de template nesta tela: a mensagem sai pela automação de "negócio criado" do CRM na etapa Ativações. Disparar daqui mandaria em dobro.
 - O prefixo da API é `/api/v1/disparo-crm` (não `/api/v1/disparador`): o teste de páginas garante que `/api/v1/disparador` não pertence a nenhuma página.

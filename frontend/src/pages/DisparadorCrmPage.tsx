@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, FileSpreadsheet, Loader2, Search, Upload, UserPlus, X } from "lucide-react";
-import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Field, Input, Select, Skeleton, Textarea, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -111,6 +111,14 @@ export function DisparadorCrmPage() {
   // Destino fixo: o backend sempre cria em Candidaturas > Ativações.
   const destino = cfg?.destino ?? null;
   const tagNova = Boolean(tag.trim()) && !(cfg?.tags ?? []).some((item) => item.nome.toLowerCase() === tag.trim().toLowerCase());
+
+  // A planilha pode ser lida antes de a configuração do CRM chegar: quando os campos chegarem, sugere o uso das
+  // colunas que ainda estão em "Ignorar".
+  const campos = cfg?.campos;
+  useEffect(() => {
+    if (!campos?.length || !planilha) return;
+    setUsos((atual) => planilha.colunas.map((coluna, i) => atual[i] || sugerirUso(coluna, campos)));
+  }, [campos, planilha]);
 
   const lerArquivo = useMutation({
     mutationFn: async (arquivo: File) => api<Planilha>("/api/v1/disparo-crm/planilha", { method: "POST", body: JSON.stringify({ arquivo: { nome: arquivo.name, base64: await lerBase64(arquivo) } }) }),
@@ -244,7 +252,7 @@ export function DisparadorCrmPage() {
           <div className="grid gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <input ref={arquivoRef} type="file" accept=".xlsx,.csv" className="hidden" onChange={escolherArquivo} />
-              <Button type="button" variant="secondary" disabled={lerArquivo.isPending || config.isLoading} onClick={() => arquivoRef.current?.click()}>
+              <Button type="button" variant="secondary" disabled={lerArquivo.isPending} onClick={() => arquivoRef.current?.click()}>
                 {lerArquivo.isPending ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} {planilha ? "Trocar planilha" : "Escolher planilha"}
               </Button>
               {planilha ? (

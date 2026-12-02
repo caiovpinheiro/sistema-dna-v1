@@ -139,15 +139,22 @@ function erroCrm(error: unknown, padrao: string): AppError {
  * vindos da planilha). A mensagem sai pela automação do próprio CRM nessa etapa. Só grava no CRM.
  */
 export class DisparadorService {
-  constructor(private readonly crm: CrmFn = crmComRitmo) {}
+  /**
+   * `crm` passa pelo ritmo (lotes de conferir/criar). `leitura` é para as poucas chamadas de configuração (funis,
+   * campos, etiquetas): vai direto, para a tela não ficar esperando a janela cheia de uma conferência grande.
+   */
+  constructor(
+    private readonly crm: CrmFn = crmComRitmo,
+    private readonly leitura: CrmFn = crm === crmComRitmo ? crmRequest : crm,
+  ) {}
 
   /** Funis com fases, campos personalizados de deal e o que o disparo de template usa. */
   async configuracao() {
     try {
       const [pipelines, camposDeal, tags] = await Promise.all([
-        this.crm<unknown>("/api/pipelines"),
-        this.crm<unknown>("/api/custom-fields?entity=deal"),
-        this.crm<unknown>("/api/tags"),
+        this.leitura<unknown>("/api/pipelines"),
+        this.leitura<unknown>("/api/custom-fields?entity=deal"),
+        this.leitura<unknown>("/api/tags"),
       ]);
       const funis = itensDe<CrmPipeline>(pipelines).map((p) => ({
           id: p.id,
@@ -173,7 +180,7 @@ export class DisparadorService {
 
   private async fasesPerdidas() {
     try {
-      const pipelines = itensDe<CrmPipeline>(await this.crm<unknown>("/api/pipelines"));
+      const pipelines = itensDe<CrmPipeline>(await this.leitura<unknown>("/api/pipelines"));
       return new Set(pipelines.flatMap((p) => (p.stages ?? []).filter((fase) => fase.isLost).map((fase) => fase.id)));
     } catch (error) {
       throw erroCrm(error, "Não foi possível ler os funis do CRM.");
