@@ -201,7 +201,10 @@ function horasDaVaga(input: ModeloVaga) {
 function textoDaVaga(input: ModeloVaga, horas: ReturnType<typeof horasDaVaga>) {
   const escala = new Set(input.escala ?? []);
   const folga = new Set(input.folga ?? []);
-  const especial = escala.size > 0 || ["segunda", "terca", "quarta", "quinta", "sexta"].some((dia) => folga.has(dia as DiaEscala));
+  // Dia útil com horário diferente do base (ex.: sexta até 16:30, vindo da jornada do portal) também pede o texto por dia.
+  const diferente = (["segunda", "terca", "quarta", "quinta", "sexta"] as const).some((dia) =>
+    !folga.has(dia) && (horas[`${dia}_entrada`] !== horas.entrada || horas[`${dia}_saida`] !== horas.saida));
+  const especial = escala.size > 0 || diferente || ["segunda", "terca", "quarta", "quinta", "sexta"].some((dia) => folga.has(dia as DiaEscala));
   if (!especial) return `${horas.entrada} às ${horas.saida}`;
   return textoDoHorario(DIAS_ESCALA.map((dia) => ({
     modo: folga.has(dia) ? "folga" : escala.has(dia) ? "escala" : "fixo",
