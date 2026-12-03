@@ -1,7 +1,7 @@
 import cookie from "@fastify/cookie";
 import jwt from "@fastify/jwt";
 import { hash, verify } from "@node-rs/argon2";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 
@@ -47,6 +47,16 @@ export async function registerAuth(app: FastifyInstance, config: AppConfig): Pro
       throw new AppError(403, "ACESSO_NEGADO", "Acesso negado.");
     }
   });
+}
+
+/** Renova o login a cada hora de uso: novo token e cookie com a validade inteira de novo (sessão deslizante). */
+const RENOVAR_APOS_SEGUNDOS = 60 * 60;
+
+export async function renovarSessao(request: FastifyRequest, reply: FastifyReply, config: AppConfig): Promise<void> {
+  const emitidoEm = Number((request.user as AuthUser & { iat?: number }).iat ?? 0);
+  if (Date.now() / 1000 - emitidoEm < RENOVAR_APOS_SEGUNDOS) return;
+  const { sub, email, role } = request.user;
+  reply.setCookie("dnawork_session", await reply.jwtSign({ sub, email, role }), sessionCookie(config));
 }
 
 export function sessionCookie(config: AppConfig) {

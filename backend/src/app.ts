@@ -13,7 +13,7 @@ import type { AppConfig } from "./config.js";
 import type { SchemaCapabilities } from "./db/capabilities.js";
 import { AppError } from "./lib/errors.js";
 import { paginasDaApi } from "./lib/paginas.js";
-import { registerAuth } from "./plugins/auth.js";
+import { registerAuth, renovarSessao } from "./plugins/auth.js";
 import { CandidatoRepository } from "./repositories/candidato.repository.js";
 import { ContratacaoRepository } from "./repositories/contratacao.repository.js";
 import { EmpresaRepository } from "./repositories/empresa.repository.js";
@@ -189,11 +189,14 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
     ),
   };
 
-  app.addHook("onRequest", async (request) => {
+  app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
     if (request.method === "OPTIONS") return;
     if (path === "/health" || path === "/api/v1/auth/login" || path === "/api/v1/zapsign/webhook" || path === "/api/v1/asaas/webhook" || path === "/api/v1/webhooks/lead-criado" || path === "/api/v1/webhooks/ganho" || path === "/api/v1/servico/ping" || path === "/api/v1/servico/empresas" || path === "/api/v1/servico/processos" || path === "/api/v1/servico/candidatos" || path === "/api/v1/servico/vagas" || path === "/api/v1/servico/faturamento/aprovar" || path.startsWith("/docs")) return;
-    if (path.startsWith("/api/")) await app.authenticate(request);
+    if (path.startsWith("/api/")) {
+      await app.authenticate(request);
+      if (path !== "/api/v1/auth/logout") await renovarSessao(request, reply, context.config);
+    }
     if (!path.startsWith("/api/v1/") || path.startsWith("/api/v1/auth/")) return;
     const sessao = await services.acesso.daSessao(request.user.sub, request.user.email);
     if (path.startsWith("/api/v1/configuracoes")) {
