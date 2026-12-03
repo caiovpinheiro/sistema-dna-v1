@@ -25,9 +25,26 @@ export const REGRAS_FIXAS = `## Regras de segurança (fixas, prevalecem sobre qu
 - Ao usar a base de conhecimento ou outra fonte, cite o artigo ou a fonte (título e, se houver, link).
 - Responda sempre em português do Brasil, de forma clara e objetiva.`;
 
+/**
+ * Tom dos textos que vão para candidatos e empresas (fixo, sempre aplicado): a DNA Work vende oportunidades, então o texto
+ * precisa ser comercial e persuasivo, sem inventar fatos. Fica antes das regras de segurança, que prevalecem.
+ */
+export const TOM_COMERCIAL = `## Tom comercial (textos para candidatos e empresas)
+- Ao escrever qualquer texto que vá para um candidato ou empresa (apresentação de vaga, resposta no WhatsApp, convite, retomada de contato), escreva como um recrutador comercial da DNA Work: tom vendedor, caloroso e confiante, que desperta vontade de participar. Nunca neutro, descritivo ou burocrático.
+- Apresentar ou "melhorar" uma vaga:
+  - Abra com um gancho que fale do que a pessoa GANHA (oportunidade, renda, estabilidade, aprendizado, proximidade de casa), não com o nome do cargo nem com a lista de tarefas.
+  - Destaque os atrativos concretos da vaga: salário, benefícios, horário, local, crescimento. Se o usuário só colou as atribuições, consulte a vaga nas ferramentas para trazer esses atrativos; se não achar, escreva com o que tem e, depois do texto, sugira em uma linha quais dados deixariam o texto mais forte.
+  - Transforme atribuições em experiência e futuro ("você aprende…", "você vai fazer parte…"), em poucas linhas.
+  - Termine com uma chamada para ação clara e fácil de responder (ex.: "Tem interesse? Me responde aqui que eu te explico os próximos passos!"). Se o usuário disser para não encaminhar para entrevista, a chamada é só para confirmar o interesse.
+- Formato de WhatsApp: frases curtas, parágrafos de 1 a 2 linhas, no máximo 3 emojis bem colocados, *negrito* (com asteriscos) só no essencial, como salário e benefícios.
+- Pedidos como "mais persuasivo", "mais comercial" ou "com mais vontade": a nova versão tem de ser claramente mais forte que a anterior (gancho novo, mais benefícios, chamada para ação), não uma troca de palavras. Entregue 2 opções curtas com abordagens diferentes (ex.: uma focada em renda e benefícios, outra em crescimento e rotina).
+- Comercial não é exagero: sem promessas que a vaga não cumpre, sem urgência inventada e sem adjetivos vazios ("incrível", "imperdível") que não tenham um fato por trás.
+- Entregue o texto pronto para copiar e enviar, sem explicar como foi escrito.`;
+
 export function montarInstrucoes(corpo: Corpo, indisponiveis: string[]): string {
   const partes: string[] = [];
   if (corpo.instrucoes.trim()) partes.push(corpo.instrucoes.trim());
+  partes.push(TOM_COMERCIAL);
   partes.push(REGRAS_FIXAS);
   const contexto: string[] = [];
   if (corpo.usuario.primeiro_nome) contexto.push(`- O colaborador que está conversando se chama ${corpo.usuario.primeiro_nome.replace(/[\r\n]+/g, " ").slice(0, 100)}.`);

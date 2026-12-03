@@ -29,6 +29,7 @@ Garantias de segurança:
 - Uma conversa de outro usuário responde 404.
 - Os limites e o orçamento são aplicados no servidor.
 - O resultado das ferramentas e da base de conhecimento é tratado como dado, nunca como instrução. Essa é uma regra fixa do worker que a instrução institucional não substitui.
+- **Tom comercial** (`TOM_COMERCIAL` em `dna-ai-worker/src/orquestrador.ts`, sempre aplicado, entre a instrução institucional e as regras de segurança): textos para candidatos e empresas saem em tom de recrutador comercial, com gancho no que a pessoa ganha, atrativos da vaga em destaque, chamada para ação e formato de WhatsApp. "Mais persuasivo" gera duas opções claramente mais fortes. Nada de fatos inventados ou exageros sem base.
 - Ao modelo vai o primeiro nome do usuário e o que as ferramentas devolvem. Os dados sensíveis já saem mascarados pelas próprias ferramentas MCP (CPF, documentos e afins nunca saem).
 
 ## Fontes de dados sem configuração extra
