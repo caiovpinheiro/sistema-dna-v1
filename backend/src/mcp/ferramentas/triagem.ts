@@ -116,7 +116,7 @@ export const gerarMensagemApresentacaoVaga = definir({
   descricao:
     "Monta o RASCUNHO da mensagem para apresentar uma vaga ao candidato, no formato padrão do DNA Work (cargo, local, salário e benefícios, horário), usando só os dados atuais da vaga. " +
     "Não envia nada ao candidato. O colaborador revisa e personaliza antes de enviar; não acrescente informações que não estejam nos fatos retornados. " +
-    "Use a mensagem e os fatos como base e entregue o texto em tom comercial e persuasivo (gancho com o que a pessoa ganha, atrativos em destaque, chamada para ação), no formato de WhatsApp.",
+    "Use a mensagem e os fatos como base e entregue um texto de WhatsApp acolhedor e convidativo, bem escrito: comece pelo que a pessoa ganha, destaque os atrativos dos fatos e feche com um convite discreto para ela confirmar o interesse. Siga o formato e o tamanho que o colaborador pedir.",
   modulo: "triagem", paginas: ["triagem", "vagas"], consumo: "puro",
   entrada: z.object({ id_vaga: z.string().trim().min(1).max(64), primeiro_nome: z.string().trim().min(2).max(30).regex(/^[\p{L}' -]+$/u, "Use só o primeiro nome (letras).").describe("Primeiro nome da pessoa (só letras, espaço, apóstrofo ou hífen).").optional() }).strict(),
   saida: z.object({

@@ -1,6 +1,6 @@
 # DNA AI — assistente nativo do painel
 
-> Última revisão: 2026-11-30 (primeira entrega). Contratos detalhados: [contrato.md](contrato.md).
+> Última revisão: 2026-12-04 (tom dos textos igual ao do ChatGPT); 2026-11-30 (primeira entrega). Contratos detalhados: [contrato.md](contrato.md).
 
 O DNA AI é **mais uma interface** da inteligência corporativa da DNA Work, ao lado do ChatGPT externo. As duas usam o **mesmo MCP interno**, a **mesma base de conhecimento** e as **mesmas permissões e auditoria**. Nada de regra de negócio foi duplicado.
 
@@ -29,7 +29,7 @@ Garantias de segurança:
 - Uma conversa de outro usuário responde 404.
 - Os limites e o orçamento são aplicados no servidor.
 - O resultado das ferramentas e da base de conhecimento é tratado como dado, nunca como instrução. Essa é uma regra fixa do worker que a instrução institucional não substitui.
-- **Tom comercial** (`TOM_COMERCIAL` em `dna-ai-worker/src/orquestrador.ts`, sempre aplicado, entre a instrução institucional e as regras de segurança): textos para candidatos e empresas saem em tom de recrutador comercial, com gancho no que a pessoa ganha, atrativos da vaga em destaque, chamada para ação e formato de WhatsApp. "Mais persuasivo" gera duas opções claramente mais fortes. Nada de fatos inventados ou exageros sem base.
+- **Tom dos textos para candidatos e empresas** (`TOM_COMERCIAL` em `dna-ai-worker/src/orquestrador.ts`, sempre aplicado, entre a instrução institucional e as regras de segurança; revisto em 2026-12-04 para escrever como o ChatGPT externo): o que o usuário pede (formato, tamanho, quantidade de versões, "só a descrição") manda; texto corrido, bem escrito, acolhedor e convidativo, sem emojis nem *negrito* fora do WhatsApp; abre pelo que a pessoa ganha, descreve a rotina de forma atrativa e fecha com o valor para ela; sem formato pedido, um parágrafo de 40 a 80 palavras. Usa só os dados que o usuário deu (não consulta a vaga nem acrescenta empresa, loja, bairro, salário ou benefícios sem pedido). Chamada para ação só se pedida ou em mensagem direta de WhatsApp. "Mais persuasivo" gera **uma** versão mais forte, no mesmo formato. Nada de fatos inventados ou exageros sem base. Antes (2026-12-03) a regra pedia gancho de vendedor, chamada para ação sempre, formato de WhatsApp, consulta da vaga para trazer atrativos e 2 opções em "mais persuasivo".
 - Ao modelo vai o primeiro nome do usuário e o que as ferramentas devolvem. Os dados sensíveis já saem mascarados pelas próprias ferramentas MCP (CPF, documentos e afins nunca saem).
 
 ## Fontes de dados sem configuração extra
