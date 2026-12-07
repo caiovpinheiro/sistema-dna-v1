@@ -513,6 +513,8 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
         empresa_id: z.string().trim().min(1, "Escolha a empresa concedente.").max(64),
         id_contratacao: z.number().int().positive().optional().nullable(),
         id_candidato: z.string().max(64).optional().nullable(),
+        // Vaga de estágio escolhida: lança a contratação quando o estagiário não tem uma ativa na empresa.
+        id_vaga: z.string().max(64).optional().nullable(),
         escola_id: z.string().max(255).optional().nullable(),
         concedente: z.object({
           razao_social: z.string().max(200).optional().default(""),
@@ -533,10 +535,13 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       empresaId: request.body.empresa_id,
       escolaId: request.body.escola_id || null,
       idContratacao: request.body.id_contratacao ?? null,
+      idCandidato: request.body.id_candidato ?? null,
+      idVaga: request.body.id_vaga ?? null,
       concedente: request.body.concedente,
       campos: camposFromBody(known),
     });
-    await guardarDocumentosDoTce(request.log, { idCandidato: request.body.id_candidato, idContratacao: request.body.id_contratacao, campos: known, tceId: String((termo as { id: string }).id) });
+    const ligado = termo as { id: string; id_contratacao?: number | null };
+    await guardarDocumentosDoTce(request.log, { idCandidato: request.body.id_candidato, idContratacao: ligado.id_contratacao ?? request.body.id_contratacao, campos: known, tceId: String(ligado.id) });
     return reply.code(201).send(ok(termo));
   });
   api.get("/api/v1/tce/:id/dados", {

@@ -169,6 +169,9 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
   const [vagas, setVagas] = useState<VagaEstagio[]>([]);
   const [vagaAberta, setVagaAberta] = useState(false);
   const [vagaEscolhida, setVagaEscolhida] = useState("");
+  // Vaga escolhida (id de dna_work.vaga): sem contratação ativa, o TCE lança a contratação do estagiário nela.
+  const [vagaId, setVagaId] = useState<string | null>(null);
+  const [vagaEmpresaId, setVagaEmpresaId] = useState("");
   const [vagaAviso, setVagaAviso] = useState("");
   const [erro, setErro] = useState("");
   const [pronto, setPronto] = useState(!editarId);
@@ -270,6 +273,8 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
   async function procurarVaga(valor: string) {
     setVagaBusca(valor);
     setVagaEscolhida("");
+    setVagaId(null);
+    setVagaEmpresaId("");
     setVagaAberta(true);
     try {
       const result = await api<VagaEstagio[]>(`/api/v1/tce/vagas?q=${encodeURIComponent(valor.trim())}`);
@@ -284,6 +289,8 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
     setCampos((atual) => ({ ...atual, ...vaga.campos, ...FIXOS }));
     setVagaBusca(`${vaga.cargo}${vaga.empresa ? ` · ${vaga.empresa}` : ""}`);
     setVagaEscolhida(vaga.cargo);
+    setVagaId(vaga.id);
+    setVagaEmpresaId(vaga.empresaId);
     setVagaAberta(false);
     const empresa = lista.find((item) => item.id === vaga.empresaId);
     if (!empresaId && empresa) {
@@ -314,7 +321,8 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
     }
   }
 
-  const corpo = { empresa_id: empresaId, id_contratacao: idContratacao, id_candidato: candidatoId, concedente, campos: { ...campos, ...FIXOS } };
+  const corpo = { empresa_id: empresaId, id_contratacao: idContratacao, id_candidato: candidatoId, id_vaga: idContratacao ? null : vagaId, concedente, campos: { ...campos, ...FIXOS } };
+  const vagaDeOutraEmpresa = Boolean(vagaId && vagaEmpresaId && empresaId && vagaEmpresaId !== empresaId);
   const gerar = useMutation({
     mutationFn: () => editarId
       ? api<{ id: string }>(`/api/v1/tce/${editarId}`, { method: "PATCH", body: JSON.stringify(corpo) })
@@ -457,6 +465,13 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
               </Sugestoes>
             ) : null}
             {vagaAviso ? <p className="mt-1 text-xs text-slate-500">{vagaAviso}</p> : null}
+            {!editarId && !idContratacao ? (
+              <p className={`mt-1 text-xs ${vagaDeOutraEmpresa ? "text-rose-700" : "text-slate-500"}`}>
+                {vagaDeOutraEmpresa
+                  ? "Esta vaga é de outra empresa. Escolha uma vaga da empresa concedente: a contratação é lançada nela."
+                  : "Sem contratação ativa do estagiário nesta empresa, escolha aqui a vaga da empresa concedente: ao gerar, a contratação dele é lançada nela, com o início do estágio."}
+              </p>
+            ) : null}
           </Busca>
           <Subtitulo>Período</Subtitulo>
           <Grade>{camposDa("estagio", ["estagio_inicio", "estagio_termino", "emissao_cidade_data", "data_termo_aditivo"])}</Grade>

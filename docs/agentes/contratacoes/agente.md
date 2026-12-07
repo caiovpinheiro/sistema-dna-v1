@@ -1,10 +1,10 @@
 # Agente — Contratações
 
-> Última revisão: 2026-12-07 ("Editar data de início" no card Datas da ficha: `PATCH /contratacoes/:id/data-inicio`); 2026-12-02 (situação "Desfeita", status 3: contratação desfeita pelo TCE sem rescisão; filtro de Situação ganhou "Desfeita"); 2026-12-01 (Editar rescisão: bloco "Quem assina" para trocar nome e e-mail das partes só nesta rescisão)
+> Última revisão: 2026-12-07 (contratações também nascem do gerador de TCE, pelo mesmo `create`, quando o estagiário não tem contratação ativa na empresa; ver agente de Termos); 2026-12-07 ("Editar data de início" no card Datas da ficha: `PATCH /contratacoes/:id/data-inicio`); 2026-12-02 (situação "Desfeita", status 3: contratação desfeita pelo TCE sem rescisão; filtro de Situação ganhou "Desfeita"); 2026-12-01 (Editar rescisão: bloco "Quem assina" para trocar nome e e-mail das partes só nesta rescisão)
 
 ## Para que serve
 
-Registra o vínculo (contratação) de um candidato numa vaga aberta com posição livre, consulta os vínculos e encerra (demite) quem está ativo. Na aba Rescisão o usuário preenche motivo, data, avaliação e resumo, gera o documento de rescisão (PDF) e pode mandá-lo para assinatura digital na ZapSign. Contratações de estágio têm atalho para o gerador de TCE (seção Termos).
+Registra o vínculo (contratação) de um candidato numa vaga aberta com posição livre, consulta os vínculos e encerra (demite) quem está ativo. Na aba Rescisão o usuário preenche motivo, data, avaliação e resumo, gera o documento de rescisão (PDF) e pode mandá-lo para assinatura digital na ZapSign. Contratações de estágio têm atalho para o gerador de TCE (seção Termos). O gerador de TCE também lança contratação: gerado pelo candidato sem contratação ativa na empresa, ele chama o mesmo `ContratacaoService.create` na vaga escolhida (início e fim do estágio).
 
 ## Rotas e abas
 

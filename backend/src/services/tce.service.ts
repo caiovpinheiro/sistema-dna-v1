@@ -29,6 +29,10 @@ export type GerarTceInput = {
   concedente: Concedente;
   escolaId: string | null;
   idContratacao?: number | null;
+  /** Estagiário escolhido na pesquisa; sem ele, vale o CPF digitado. */
+  idCandidato?: string | null;
+  /** Vaga de estágio escolhida (id de dna_work.vaga): usada para lançar a contratação quando o estagiário não tem uma ativa na empresa. */
+  idVaga?: string | null;
 };
 
 export type ContratacaoDoTermo = {
@@ -118,7 +122,8 @@ export class TceService {
       SELECT cv.id_contratacao::text AS id_contratacao, e.id_empresa, e.razao_social, e.nome_fantasia, ${cnpjParaDocumento("e")} AS cnpj, e.email AS emp_email, e.responsavel,
              e.logradouro AS emp_logradouro, e.numero AS emp_numero, e.complemento AS emp_complemento,
              e.bairro AS emp_bairro, e.cidade AS emp_cidade, e.uf AS emp_uf, e.cep AS emp_cep,
-             v.salario, v.carga_horaria, v.texto_carga, v.atribuicaoes, cv.datainicio, cv.datafim
+             v.salario, v.carga_horaria, v.texto_carga, v.atribuicaoes, cv.datainicio, cv.datafim,
+             CASE WHEN cv.status = $2 AND nullif(btrim(coalesce(cv.data_demicao, '')), '') IS NULL THEN 'S' ELSE 'N' END AS ativa
       FROM dna_work.conratacaovaga cv
       JOIN dna_work.empresa e ON e.id_empresa = cv.id_empresa
       LEFT JOIN dna_work.vaga v ON v.id_vaga = cv.id_vaga
@@ -127,6 +132,8 @@ export class TceService {
       LIMIT 1
     `, idContratacao ? [id, this.config.CONTRATACAO_STATUS_ATIVO, idContratacao] : [id, this.config.CONTRATACAO_STATUS_ATIVO]).catch(() => null);
     if (idContratacao && !contrato) throw new AppError(404, "NAO_ENCONTRADO", "Contratação não encontrada.");
+    // Pelo candidato, só a contratação ativa liga o TCE; uma encerrada só serve para preencher os dados (o TCE lança uma nova).
+    if (!idContratacao && contrato && contrato.ativa !== "S") contrato.id_contratacao = null;
     const preenchido = preenchimentoDoCandidato(candidato, escola?.campos ?? null, contrato);
     if (escola) preenchido.escolaId = escola.id;
     return preenchido;
@@ -160,6 +167,8 @@ export class TceService {
   async gerar(input: GerarTceInput) {
     const empresa = await getEmpresaCadastro(this.db, input.empresaId);
     if (!empresa) throw new AppError(404, "NAO_ENCONTRADO", "Empresa não encontrada.");
+    const inicio = texto(input.campos.estagio_inicio);
+    const termino = texto(input.campos.estagio_termino);
     const montado = await this.montar(input, empresa);
 
     const id = randomUUID();
@@ -167,6 +176,8 @@ export class TceService {
     const { campos, concedente } = montado;
     const pdf = await this.pdfDe(concedente, campos);
     const filename = `${id}.pdf`;
+    // Todo TCE fica ligado a uma contratação ativa, venha da ficha da contratação ou do candidato escolhido aqui.
+    const vinculo = await this.contratacaoParaGerar(input, empresa.id, inicio, termino);
     try {
       await fs.writeFile(path.join(dir, filename), pdf);
       const candidatoNome = limite(campos.nome);
@@ -187,13 +198,75 @@ export class TceService {
         candidatoNome,
         empresaNome,
         id,
-        input.idContratacao ?? null,
+        vinculo?.idContratacao ?? null,
       ]);
       return await this.termos.get(id);
     } catch (error) {
       await fs.unlink(path.join(dir, filename)).catch(() => undefined);
       await this.db.query("DELETE FROM public.tces WHERE id = $1", [id]).catch(() => undefined);
+      if (vinculo?.criada) await this.desfazerCriada(vinculo.idContratacao);
       throw erroGravacao(error);
+    }
+  }
+
+  /**
+   * Contratação do TCE que vai ser gerado:
+   * - a da ficha da contratação (botão "Gerar TCE"), quando veio;
+   * - senão a ativa do estagiário na empresa concedente;
+   * - senão uma nova, lançada na vaga escolhida com o início e o término do estágio (o mesmo que "Nova contratação").
+   */
+  private async contratacaoParaGerar(input: GerarTceInput, idEmpresa: string, inicio: string, termino: string): Promise<{ idContratacao: number; criada: boolean } | null> {
+    if (input.idContratacao) return { idContratacao: input.idContratacao, criada: false };
+    if (!this.contratacoes) return null;
+    const idCandidato = await candidatoDoTce(this.db, { idCandidato: input.idCandidato, cpf: input.campos.cpf });
+    if (!idCandidato) {
+      throw new AppError(422, "CANDIDATO_OBRIGATORIO", "Escolha o estagiário em \"Preencher pelo candidato cadastrado\": o TCE fica ligado à contratação dele.");
+    }
+    const ativa = await one<{ id_contratacao: number }>(this.db, `
+      SELECT id_contratacao FROM dna_work.conratacaovaga
+      WHERE id_candidato = $1 AND id_empresa::text = $2 AND status = $3
+        AND nullif(btrim(coalesce(data_demicao, '')), '') IS NULL
+      ORDER BY id_contratacao DESC
+      LIMIT 1
+    `, [idCandidato, idEmpresa, this.config.CONTRATACAO_STATUS_ATIVO]);
+    if (ativa) return { idContratacao: Number(ativa.id_contratacao), criada: false };
+    const idVaga = texto(input.idVaga);
+    if (!idVaga) {
+      throw new AppError(422, "VAGA_OBRIGATORIA", "O estagiário não tem contratação ativa nesta empresa. Escolha a vaga em \"Preencher pela vaga de estágio\" para lançar a contratação junto com o TCE.");
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio)) {
+      throw new AppError(422, "INICIO_OBRIGATORIO", "Informe o início do estágio: ele é a data de início da contratação.");
+    }
+    try {
+      const criada = await this.contratacoes.create({
+        id_candidato: idCandidato,
+        id_vaga: idVaga,
+        id_empresa: idEmpresa,
+        data_inicio: inicio,
+        ...(/^\d{4}-\d{2}-\d{2}$/.test(termino) ? { data_fim: termino } : {}),
+      }, `tce:${randomUUID()}`);
+      const corpo = criada.body as { data?: { id_contratacao?: number } };
+      return { idContratacao: Number(corpo.data?.id_contratacao), criada: true };
+    } catch (error) {
+      if (error instanceof AppError && error.code === "EMPRESA_DIVERGENTE") {
+        throw new AppError(409, "EMPRESA_DIVERGENTE", "A vaga escolhida é de outra empresa. Escolha uma vaga da empresa concedente.");
+      }
+      throw error;
+    }
+  }
+
+  /** O TCE não foi gravado: a contratação lançada para ele é desfeita (sem rescisão). */
+  private async desfazerCriada(idContratacao: number) {
+    if (!this.contratacoes) return;
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      await this.contratacoes.desfazerNo(client, idContratacao, "O TCE não foi gravado; contratação lançada por ele desfeita.");
+      await client.query("COMMIT");
+    } catch {
+      await client.query("ROLLBACK").catch(() => undefined);
+    } finally {
+      client.release();
     }
   }
 
