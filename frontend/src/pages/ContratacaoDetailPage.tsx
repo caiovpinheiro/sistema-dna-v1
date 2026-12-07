@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { ArrowLeftRight, FileText, Search, UserMinus } from "lucide-react";
+import { ArrowLeftRight, CalendarDays, FileText, Search, UserMinus } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { DocumentosContratacao } from "@/components/documentos-contratacao";
 import { Alerta } from "@/components/pagina";
@@ -66,14 +66,7 @@ export function ContratacaoDetailPage() {
             <Par rotulo="Carga horária">{data.carga_horaria || "—"}</Par>
           </dl>
         </Card>
-        <Card className="grid content-start gap-4">
-          <h2 className="text-[15px] font-bold text-navy-900">Datas</h2>
-          <dl className="grid gap-y-3">
-            <Par rotulo="Início"><span className="tabular-nums">{dateBr(data.data_inicio)}</span></Par>
-            <Par rotulo="Previsão de fim"><span className="tabular-nums">{dateBr(data.data_fim_prevista)}</span></Par>
-            <Par rotulo="Encerramento"><span className="tabular-nums">{dateBr(data.data_encerramento)}</span></Par>
-          </dl>
-        </Card>
+        <Datas data={data} />
       </div>
 
       <DocumentosContratacao id={String(data.id_contratacao)} />
@@ -94,6 +87,79 @@ export function ContratacaoDetailPage() {
         </Card>
       ) : null}
     </div>
+  );
+}
+
+type TermoDaContratacao = { id: string; nome: string | null; status: string | null };
+type DataInicioResposta = Detail & { data_inicio_anterior: string | null; termos: TermoDaContratacao[] };
+
+/** Card "Datas" com o "Editar data de início" (só contratação ativa). Não mexe no TCE: avisa o que fazer com ele. */
+function Datas({ data }: { data: Detail }) {
+  const client = useQueryClient();
+  const [aberto, setAberto] = useState(false);
+  const [inicio, setInicio] = useState(data.data_inicio ?? "");
+  const [erro, setErro] = useState("");
+  const [resultado, setResultado] = useState<DataInicioResposta | null>(null);
+  const salvar = useMutation({
+    mutationFn: () => api<DataInicioResposta>(`/api/v1/contratacoes/${data.id_contratacao}/data-inicio`, { method: "PATCH", body: JSON.stringify({ data_inicio: inicio }) }),
+    onSuccess: async (resposta) => {
+      setResultado(resposta.data);
+      setAberto(false);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["contratacao", String(data.id_contratacao)] }),
+        client.invalidateQueries({ queryKey: ["contratacoes"] }),
+      ]);
+    },
+    onError: (error) => setErro(error instanceof ApiError ? error.message : "Não foi possível mudar a data de início."),
+  });
+  const termos = resultado?.termos ?? [];
+  const abertos = termos.filter((termo) => termo.status !== "assinado" && termo.status !== "cancelado");
+  const assinados = termos.filter((termo) => termo.status === "assinado");
+  const mudou = resultado && resultado.data_inicio !== resultado.data_inicio_anterior;
+  return (
+    <Card className="grid content-start gap-4">
+      <h2 className="text-[15px] font-bold text-navy-900">Datas</h2>
+      <dl className="grid gap-y-3">
+        <Par rotulo="Início"><span className="tabular-nums">{dateBr(data.data_inicio)}</span></Par>
+        <Par rotulo="Previsão de fim"><span className="tabular-nums">{dateBr(data.data_fim_prevista)}</span></Par>
+        <Par rotulo="Encerramento"><span className="tabular-nums">{dateBr(data.data_encerramento)}</span></Par>
+      </dl>
+      {resultado ? (
+        <div className="grid gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <p>{mudou ? <>Data de início alterada de <span className="tabular-nums">{dateBr(resultado.data_inicio_anterior)}</span> para <span className="tabular-nums">{dateBr(resultado.data_inicio)}</span>.</> : "A data de início já era esta; nada mudou."}</p>
+          {mudou && abertos.map((termo) => (
+            <p key={termo.id} className="text-amber-800">
+              O TCE desta contratação continua com a data antiga.{" "}
+              <Link className="font-semibold text-cyan-700 hover:underline" to={`/termos/${termo.id}/editar`}>Editar o TCE</Link>
+              {termo.status !== "gerado" ? " e enviar para assinatura de novo." : "."}
+            </p>
+          ))}
+          {mudou && assinados.length ? (
+            <p className="text-amber-800">O TCE já assinado fica com a data antiga e não pode ser editado; para registrar a mudança, use um termo aditivo.</p>
+          ) : null}
+          {mudou && data.regime === "estagio" && !termos.length ? <p>Ainda não há TCE gerado: o "Gerar TCE" já vem com a data nova.</p> : null}
+        </div>
+      ) : null}
+      {data.situacao === "ativa" ? (
+        !aberto ? (
+          <Button variant="secondary" className="h-10 justify-self-start" onClick={() => { setAberto(true); setResultado(null); setErro(""); setInicio(data.data_inicio ?? ""); }}>
+            <CalendarDays size={16} /> Editar data de início
+          </Button>
+        ) : (
+          <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); setErro(""); salvar.mutate(); }}>
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs text-slate-500">Nova data de início</span>
+              <Input type="date" aria-label="Nova data de início" value={inicio} onChange={(event) => setInicio(event.target.value)} required autoFocus />
+            </label>
+            {erro ? <Alerta>{erro}</Alerta> : null}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" className="h-10" disabled={!inicio || salvar.isPending}>{salvar.isPending ? "Salvando…" : "Salvar"}</Button>
+              <Button type="button" variant="secondary" className="h-10" onClick={() => { setAberto(false); setErro(""); }}>Cancelar</Button>
+            </div>
+          </form>
+        )
+      ) : null}
+    </Card>
   );
 }
 

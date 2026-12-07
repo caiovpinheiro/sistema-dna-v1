@@ -9,7 +9,7 @@ import { CandidatoRepository } from "../repositories/candidato.repository.js";
 import { ContratacaoRepository } from "../repositories/contratacao.repository.js";
 import { one } from "../repositories/sql.js";
 import { VagaRepository } from "../repositories/vaga.repository.js";
-import type { ContratacaoCreate, ContratacaoEncerrar, ContratacaoListQuery, ContratacaoTrocarVaga, RescisaoEditar } from "../schemas/contratacao.js";
+import type { ContratacaoCreate, ContratacaoDataInicio, ContratacaoEncerrar, ContratacaoListQuery, ContratacaoTrocarVaga, RescisaoEditar } from "../schemas/contratacao.js";
 import { buildRescisaoPdf, type RescisaoPdfDados } from "../lib/rescisao-pdf.js";
 import { consultarDocumentoZapSign, criarDocumentoZapSign, type ZapDoc } from "../lib/zapsign.js";
 import { moneyToNumber } from "../lib/money.js";
@@ -434,6 +434,42 @@ export class ContratacaoService {
       const saved = await this.repo.findById(client, id);
       await client.query("COMMIT");
       return this.present(saved!);
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Corrige a data de início de uma contratação ativa (contratação e colaborador).
+   * Não mexe nos TCEs: devolve os termos da contratação para a tela avisar que o documento
+   * continua com a data antiga até ser editado (ou, se assinado, até um termo aditivo).
+   */
+  async editarDataInicio(id: number, input: ContratacaoDataInicio) {
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      const current = await this.repo.lockById(client, id);
+      if (!current) throw new AppError(404, "CONTRATACAO_NAO_ENCONTRADA", "Contratação não encontrada.");
+      if (current.status !== this.config.CONTRATACAO_STATUS_ATIVO || current.data_demicao) {
+        throw new AppError(409, "CONTRATACAO_NAO_ATIVA", "Só dá para mudar a data de início de uma contratação ativa.");
+      }
+      const fim = legacyToIso(current.datafim);
+      if (fim && fim < input.data_inicio) {
+        throw new AppError(422, "INICIO_DEPOIS_DO_FIM", "A data de início não pode ser depois da previsão de fim do vínculo.");
+      }
+      const anterior = legacyToIso(current.datainicio);
+      if (anterior !== input.data_inicio) await this.repo.corrigirDataInicio(client, id, isoToLegacy(input.data_inicio));
+      const saved = await this.repo.findById(client, id);
+      const termos = await this.repo.listarTermosDaContratacao(client, id);
+      await client.query("COMMIT");
+      return {
+        ...this.present(saved!),
+        data_inicio_anterior: anterior,
+        termos: termos.map((termo) => ({ id: termo.id, nome: termo.nome, status: termo.status })),
+      };
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

@@ -9,7 +9,7 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import { many, one } from "../repositories/sql.js";
 import { candidatoCreateSchema, candidatoListSchema, candidatoPatchSchema } from "../schemas/candidato.js";
-import { contratacaoCreateSchema, contratacaoEncerrarSchema, contratacaoTrocarVagaSchema, contratacaoListSchema, rescisaoEditarSchema } from "../schemas/contratacao.js";
+import { contratacaoCreateSchema, contratacaoDataInicioSchema, contratacaoEncerrarSchema, contratacaoTrocarVagaSchema, contratacaoListSchema, rescisaoEditarSchema } from "../schemas/contratacao.js";
 import { empresaCreateSchema, empresaListSchema, empresaPatchSchema, pagadorasQuerySchema } from "../schemas/empresa.js";
 import { pageSchema } from "../schemas/common.js";
 import { processoCreateSchema, processoListSchema, processoMoverSchema } from "../schemas/processo.js";
@@ -401,6 +401,13 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       body: contratacaoTrocarVagaSchema,
     },
   }, async (request) => ok(await services.contratacoes.trocarVaga(request.params.id, request.body)));
+  api.patch("/api/v1/contratacoes/:id/data-inicio", {
+    schema: {
+      tags: ["contratacoes"],
+      params: z.object({ id: z.coerce.number().int().positive() }),
+      body: contratacaoDataInicioSchema,
+    },
+  }, async (request) => ok(await services.contratacoes.editarDataInicio(request.params.id, request.body)));
   api.post("/api/v1/contratacoes/:id/encerrar", {
     schema: {
       tags: ["contratacoes"],

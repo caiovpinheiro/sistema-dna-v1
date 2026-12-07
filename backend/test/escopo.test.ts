@@ -385,6 +385,41 @@ test("encerra contratação e preserva o histórico", async () => {
   assert.equal(candidate.statusCode, 200);
 });
 
+test("corrige a data de início de uma contratação ativa (contratação e colaborador)", async () => {
+  const company = await call("POST", "/api/v1/empresas", {
+    razao_social: "Empresa Data Inicio Ltda", cnpj: cnpj(61), email: "inicio@example.com",
+  });
+  const person = await call("POST", "/api/v1/candidatos", { nome: "Inicio Candidato", cpf: cpf(610), email: "inicio@example.com" });
+  const vaga = await call("POST", "/api/v1/vagas", {
+    id_empresa: company.json().data.id_empresa, cargo: "Estágio", tipo_vaga: 1, quantidade_posicoes: 1,
+  });
+  const hired = await call("POST", "/api/v1/contratacoes", {
+    id_candidato: person.json().data.id_candidato, id_vaga: vaga.json().data.id_vaga, data_inicio: "2026-12-15", data_fim: "2027-06-30",
+  }, { "idempotency-key": `inicio-${Date.now()}` });
+  assert.equal(hired.statusCode, 201, hired.body);
+  const id = hired.json().data.id_contratacao as number;
+
+  const mudou = await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-01-05" });
+  assert.equal(mudou.statusCode, 200, mudou.body);
+  assert.equal(mudou.json().data.data_inicio, "2027-01-05");
+  assert.equal(mudou.json().data.data_inicio_anterior, "2026-12-15");
+  assert.deepEqual(mudou.json().data.termos, []);
+  assert.equal((await call("GET", `/api/v1/contratacoes/${id}`)).json().data.data_inicio, "2027-01-05");
+  const colaborador = await db.query("SELECT data_inicio FROM dna_work.colaborador WHERE id_contratacao = $1", [id]);
+  assert.equal(colaborador.rows[0].data_inicio, "2027/01/05");
+
+  const depoisDoFim = await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-07-01" });
+  assert.equal(depoisDoFim.statusCode, 422);
+  assert.equal(depoisDoFim.json().error.code, "INICIO_DEPOIS_DO_FIM");
+  assert.equal((await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-02-30" })).statusCode, 400);
+
+  assert.equal((await call("POST", `/api/v1/contratacoes/${id}/encerrar`, { data_encerramento: "2027-03-01" })).statusCode, 200);
+  const encerrada = await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-01-10" });
+  assert.equal(encerrada.statusCode, 409);
+  assert.equal(encerrada.json().error.code, "CONTRATACAO_NAO_ATIVA");
+  assert.equal((await call("PATCH", "/api/v1/contratacoes/99999999/data-inicio", { data_inicio: "2027-01-10" })).statusCode, 404);
+});
+
 test("aba Rescisão: quem foi demitido com rescisão continua na busca e a rescisão pode ser editada até ser assinada", async () => {
   const company = await call("POST", "/api/v1/empresas", {
     razao_social: "Empresa Rescisão Ltda", cnpj: cnpj(7), email: "resc@example.com",

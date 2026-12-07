@@ -371,6 +371,12 @@ export class ContratacaoRepository {
     `, [idContratacao]);
   }
 
+  /** Nova data de início na contratação e no colaborador ligado a ela (formato legado AAAA/MM/DD). */
+  async corrigirDataInicio(db: Db, id: number, dataInicio: string): Promise<void> {
+    await db.query("UPDATE dna_work.conratacaovaga SET datainicio = $2::varchar WHERE id_contratacao = $1", [id, dataInicio]);
+    await db.query("UPDATE dna_work.colaborador SET data_inicio = $2 WHERE id_contratacao = $1", [id, dataInicio]);
+  }
+
   async encerrar(db: Db, id: number, status: number, dataDemissao: string): Promise<void> {
     await db.query(`
       UPDATE dna_work.conratacaovaga
