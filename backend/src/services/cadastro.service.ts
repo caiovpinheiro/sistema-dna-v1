@@ -1,4 +1,4 @@
-import { DIAS_ESCALA, diasDoTexto, textoDoHorario, type DiaEscala } from "../lib/horario-escala.js";
+import { DIAS_ESCALA, diasDoTexto, textoACombinar, textoDoHorario, type DiaEscala } from "../lib/horario-escala.js";
 import { randomUUID, randomInt } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { AppConfig } from "../config.js";
@@ -641,8 +641,15 @@ export class CadastroService {
     const escolaridade = tipo === 1 && input.aceita_ensino_medio ? ESCOLARIDADE_ENSINO_MEDIO : null;
     const salarioNumero = parseMoney(input.salario);
     const salario = formatMoneyLegacy(salarioNumero);
-    const horas = horasDaVaga(input);
-    const textoCarga = textoDaVaga(input, horas);
+    // Horário a combinar: nenhum dia tem hora (grava "0", como folga) e o texto diz os dias, as horas por dia e o almoço.
+    // A triagem e o dossiê mostram esse texto (o "texto=" do espelho vale antes da grade).
+    const aCombinar = input.a_combinar;
+    const horas = aCombinar
+      ? { ...Object.fromEntries(DIAS_ESCALA.flatMap((dia) => [[`${dia}_entrada`, "0"], [`${dia}_saida`, "0"]])), entrada: "0", saida: "0" } as ReturnType<typeof horasDaVaga>
+      : horasDaVaga({ ...input, horario_entrada: input.horario_entrada!, horario_saida: input.horario_saida! });
+    const textoCarga = aCombinar
+      ? textoACombinar(DIAS_ESCALA.map((dia) => { const d = aCombinar.dias[dia]; return d ? { horas: d.horas_dia, intervalo: d.intervalo } : null; }))
+      : textoDaVaga({ ...input, horario_entrada: input.horario_entrada!, horario_saida: input.horario_saida! }, horas);
     // Dia sem horário é folga ("0"), como nas vagas antigas e no sync do Notion; vazio faria a grade usar o horário base.
     for (const dia of DIAS_ESCALA) {
       if (!horas[`${dia}_entrada`] || !horas[`${dia}_saida`]) {
@@ -652,7 +659,7 @@ export class CadastroService {
     }
     // Mesmas colunas da grade que as vagas antigas têm no Lightsail; turno fica vazio e o intervalo é 00:00 (o formulário não tem esses campos).
     const colunasGrade = {
-      horabase: horas.entrada, hora_saida_base: horas.saida, texto_carga: textoCarga, periodo: "", tempo_refeicao: "00:00",
+      horabase: horas.entrada, hora_saida_base: horas.saida, texto_carga: textoCarga, periodo: "", tempo_refeicao: aCombinar ? (DIAS_ESCALA.map((dia) => aCombinar.dias[dia]?.intervalo).find(Boolean) ?? "00:00") : "00:00",
       segunda_entrada: horas.segunda_entrada, segunda_saida: horas.segunda_saida, terca_entrada: horas.terca_entrada, terca_saida: horas.terca_saida,
       quarta_entrada: horas.quarta_entrada, quarta_saida: horas.quarta_saida, quinta_entrada: horas.quinta_entrada, quinta_saida: horas.quinta_saida,
       sexta_entrada: horas.sexta_entrada, sexta_saida: horas.sexta_saida, sab_entrada: horas.sab_entrada, sab_saida: horas.sab_saida,

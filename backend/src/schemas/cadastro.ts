@@ -79,7 +79,7 @@ const vagaCampos = z.object({
   beneficios: z.string().trim().max(4000).optional(),
 });
 
-function regrasDaVaga(value: z.infer<typeof vagaCampos>, ctx: z.RefinementCtx) {
+function regrasDaVaga(value: Omit<z.infer<typeof vagaCampos>, "horario_entrada" | "horario_saida">, ctx: z.RefinementCtx) {
   if (Boolean(value.cargo_id) === Boolean(value.novo_cargo)) {
     ctx.addIssue({ code: "custom", message: "Escolha um cargo da lista ou cadastre um novo.", path: ["cargo_id"] });
   }
@@ -93,6 +93,12 @@ function regrasDaVaga(value: z.infer<typeof vagaCampos>, ctx: z.RefinementCtx) {
 
 export const vagaCadastroSchema = vagaCampos.extend({
   empresa_id: z.string().uuid(),
+  /** Vaga sem horário fixo: as horas de trabalho e o intervalo de cada dia de trabalho (os dias de fora são folga). */
+  a_combinar: z.object({
+    dias: z.object(Object.fromEntries(DIAS_ESCALA.map((dia) => [dia, z.object({ horas_dia: hora, intervalo: hora }).optional()])) as Record<(typeof DIAS_ESCALA)[number], z.ZodOptional<z.ZodObject<{ horas_dia: typeof hora; intervalo: typeof hora }>>>),
+  }).optional(),
+  horario_entrada: hora.optional(),
+  horario_saida: hora.optional(),
   quantidade: z.coerce.number().int().min(1).max(20),
   /** Só no estágio: a vaga aceita estudante do ensino médio (grava a escolaridade 31, "Ensino médio"). */
   aceita_ensino_medio: z.preprocess(
@@ -101,6 +107,12 @@ export const vagaCadastroSchema = vagaCampos.extend({
   ),
 }).superRefine((value, ctx) => {
   regrasDaVaga(value, ctx);
+  if (!value.a_combinar) {
+    if (!value.horario_entrada) ctx.addIssue({ code: "custom", message: "Informe o horário de entrada.", path: ["horario_entrada"] });
+    if (!value.horario_saida) ctx.addIssue({ code: "custom", message: "Informe o horário de saída.", path: ["horario_saida"] });
+  } else if (!DIAS_ESCALA.some((dia) => value.a_combinar?.dias[dia])) {
+    ctx.addIssue({ code: "custom", message: "Marque pelo menos um dia de trabalho.", path: ["folga"] });
+  }
   if (value.tipo === "estagio" && value.aceita_ensino_medio === undefined) {
     ctx.addIssue({ code: "custom", message: "Diga se a vaga de estágio aceita estudante do ensino médio.", path: ["aceita_ensino_medio"] });
   }

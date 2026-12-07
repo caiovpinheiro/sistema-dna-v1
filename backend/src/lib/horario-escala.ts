@@ -40,6 +40,46 @@ export function textoDoHorario(dias: DiaDoHorario[]): string {
   return (texto.charAt(0).toUpperCase() + texto.slice(1)).slice(0, 255);
 }
 
+/** "07:12" vira "7h12", "08:00" vira "8h" e "00:15" vira "15 min". */
+export function duracaoPorExtenso(hhmm: string): string {
+  const [horas, minutos] = hhmm.split(":").map(Number);
+  if (!horas) return `${minutos} min`;
+  return minutos ? `${horas}h${String(minutos).padStart(2, "0")}` : `${horas}h`;
+}
+
+/** Horas de trabalho e intervalo (HH:MM) de um dia da vaga a combinar; null é folga. */
+export type DiaACombinar = { horas: string; intervalo: string } | null;
+
+/**
+ * Vaga sem horário fixo. Todos os dias iguais: "Segunda a sexta, horário a combinar (7h12 por dia + 1h de almoço)".
+ * Dias diferentes: "Horário a combinar: segunda, 9h + 1h de almoço; terça a quinta, 7h12 + 1h de almoço; sexta, 5h, sem intervalo".
+ * `dias` vem em ordem (segunda a domingo); dias seguidos iguais ficam juntos.
+ */
+export function textoACombinar(dias: DiaACombinar[]): string {
+  const pausa = (intervalo: string, separador: string) => intervalo && intervalo !== "00:00" ? ` + ${duracaoPorExtenso(intervalo)} de almoço` : `${separador} sem intervalo`;
+  const chave = (dia: DiaACombinar) => (dia ? `${dia.horas}|${dia.intervalo}` : "");
+  const iguais = new Set(dias.filter(Boolean).map(chave)).size <= 1;
+  // Grupos de dias seguidos: com todos iguais basta trabalhar ou não; com dias diferentes, as horas também contam.
+  const grupos: Array<{ inicio: number; fim: number; dia: NonNullable<DiaACombinar> }> = [];
+  dias.forEach((dia, indice) => {
+    if (!dia) return;
+    const anterior = grupos[grupos.length - 1];
+    if (anterior && anterior.fim === indice - 1 && (iguais || chave(anterior.dia) === chave(dia))) anterior.fim = indice;
+    else grupos.push({ inicio: indice, fim: indice, dia });
+  });
+  if (!grupos.length) return "";
+  let texto: string;
+  if (iguais) {
+    const nomes = grupos.map((grupo) => nomeDoGrupo(grupo.inicio, grupo.fim));
+    const nomeDias = nomes.length > 1 ? `${nomes.slice(0, -1).join(", ")} e ${nomes[nomes.length - 1]}` : nomes[0];
+    const dia = grupos[0].dia;
+    texto = `${nomeDias}, horário a combinar (${duracaoPorExtenso(dia.horas)} por dia${pausa(dia.intervalo, ",")})`;
+  } else {
+    texto = `Horário a combinar: ${grupos.map((grupo) => `${nomeDoGrupo(grupo.inicio, grupo.fim)}, ${duracaoPorExtenso(grupo.dia.horas)}${pausa(grupo.dia.intervalo, ",")}`).join("; ")}`;
+  }
+  return (texto.charAt(0).toUpperCase() + texto.slice(1)).slice(0, 255);
+}
+
 /** Índices (0 segunda … 6 domingo) que o texto marca como "por escala", no formato gerado por textoDoHorario. */
 export function diasPorEscala(texto: string | null | undefined): Set<number> {
   const dias = new Set<number>();
