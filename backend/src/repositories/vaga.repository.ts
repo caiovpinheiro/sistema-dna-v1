@@ -638,7 +638,9 @@ export class VagaRepository {
       FROM dna_work.candidato c
       ${joinFlex}
       WHERE ${where}
+        AND $1::float8 IS NOT NULL AND $2::float8 IS NOT NULL
     `, params);
+    // A linha acima tipa $1/$2 (lat/lng): sem filtro de km eles não aparecem no WHERE e o Postgres não sabe o tipo.
     const distanciaLista = this.distancia("$1", "$2");
     const rows = await many<SugeridoBruto>(db, `
       SELECT c.id_candidato, c.nome, c.datanascimento, c.celular,

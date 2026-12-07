@@ -1,6 +1,6 @@
 # Agente — Vagas
 
-> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: CadastroService.modelosSomenteLeitura para o MCP)
+> Última revisão: 2026-12-07 (sugeridos: contagem tipa lat/lng, que quebrava vaga sem km); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: CadastroService.modelosSomenteLeitura para o MCP)
 
 ## Para que serve
 
@@ -147,6 +147,7 @@ Menu: `vagaLinks` em `frontend/src/components/shell.tsx` (linhas 36-39). Para li
 - **Sugeridos** (`VagaRepository.sugeridos`):
   - exclui colaboradores e quem tem contratação ativa;
   - filtra pela distância (`km` da vaga) quando há coordenadas, senão pela cidade;
+  - lat/lng da vaga vão sempre como `$1`/`$2`; a contagem tipa os dois (`$1::float8`) porque, filtrando só pela cidade, eles não aparecem no WHERE e o Postgres falhava com "could not determine data type of parameter $1";
   - estágio: modalidade do curso e término do estudo no futuro;
   - CLT: cargo no objetivo, nos cargos ou nas experiências, mais sexo e idade.
 - **Permissão** (lib/paginas.ts): `/api/v1/vagas*` e `/api/v1/modalidades` aceitam `vagas`, `vagas-modelos` ou `vagas-modelo`; `/api/v1/cargos` aceita também `empresas`; `/api/v1/modelos` aceita `vagas-modelos` ou `vagas-modelo`. Já `/api/v1/grupos-empresas/*` exige `empresas`, então o link "Abrir vaga" dos modelos e o botão "Nova vaga" levam a uma tela que pede a página `empresas`.
