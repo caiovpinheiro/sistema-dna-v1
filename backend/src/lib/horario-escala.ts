@@ -52,7 +52,8 @@ export type DiaACombinar = { horas: string; intervalo: string } | null;
 
 /**
  * Vaga sem horário fixo. Todos os dias iguais: "Segunda a sexta, horário a combinar (7h12 por dia + 1h de almoço)".
- * Dias diferentes: "Horário a combinar: segunda, 9h + 1h de almoço; terça a quinta, 7h12 + 1h de almoço; sexta, 5h, sem intervalo".
+ * Dias diferentes: "Horário a combinar: seg 9h + 1h almoço · ter a qui 7h12 + 1h almoço · sex 5h sem intervalo".
+ * Sem ";" (o n8n corta o horário nele) e com dias abreviados (o n8n mostra só 100 caracteres).
  * `dias` vem em ordem (segunda a domingo); dias seguidos iguais ficam juntos.
  */
 export function textoACombinar(dias: DiaACombinar[]): string {
@@ -75,7 +76,9 @@ export function textoACombinar(dias: DiaACombinar[]): string {
     const dia = grupos[0].dia;
     texto = `${nomeDias}, horário a combinar (${duracaoPorExtenso(dia.horas)} por dia${pausa(dia.intervalo, ",")})`;
   } else {
-    texto = `Horário a combinar: ${grupos.map((grupo) => `${nomeDoGrupo(grupo.inicio, grupo.fim)}, ${duracaoPorExtenso(grupo.dia.horas)}${pausa(grupo.dia.intervalo, ",")}`).join("; ")}`;
+    const curto = (inicio: number, fim: number) => { const n = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]; return inicio === fim ? n[inicio] : `${n[inicio]} ${fim - inicio === 1 ? "e" : "a"} ${n[fim]}`; };
+    const pausaCurta = (intervalo: string) => intervalo && intervalo !== "00:00" ? ` + ${duracaoPorExtenso(intervalo)} almoço` : " sem intervalo";
+    texto = `Horário a combinar: ${grupos.map((grupo) => `${curto(grupo.inicio, grupo.fim)} ${duracaoPorExtenso(grupo.dia.horas)}${pausaCurta(grupo.dia.intervalo)}`).join(" · ")}`;
   }
   return (texto.charAt(0).toUpperCase() + texto.slice(1)).slice(0, 255);
 }

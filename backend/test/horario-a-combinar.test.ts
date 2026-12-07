@@ -22,8 +22,15 @@ test("texto da vaga a combinar com todos os dias iguais", () => {
 test("texto da vaga a combinar com horas diferentes por dia", () => {
   assert.equal(
     textoACombinar([dia("09:00", "01:00"), dia("07:12", "01:00"), dia("07:12", "01:00"), dia("07:12", "01:00"), dia("05:00", "00:00"), null, null]),
-    "Horário a combinar: segunda, 9h + 1h de almoço; terça a quinta, 7h12 + 1h de almoço; sexta, 5h, sem intervalo",
+    "Horário a combinar: seg 9h + 1h almoço · ter a qui 7h12 + 1h almoço · sex 5h sem intervalo",
   );
+});
+
+test("texto a combinar sem ';' e curto, como o n8n precisa", () => {
+  // O n8n (enviar vagas automaticas) corta o texto do horário no ';' e mostra só 100 caracteres.
+  const texto = textoACombinar([dia("09:00", "01:00"), dia("07:12", "01:00"), dia("07:12", "01:00"), dia("07:12", "01:00"), dia("05:00", "00:15"), null, null]);
+  assert.equal(texto.includes(";"), false);
+  assert.ok(texto.length <= 100, texto);
 });
 
 test("o espelho mostra o texto a combinar na triagem", () => {
