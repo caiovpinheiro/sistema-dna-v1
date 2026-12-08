@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { Copy, ExternalLink, FileText, Printer, Send, X } from "lucide-react";
+import { Copy, ExternalLink, FileText, Mail, Printer, Send, X } from "lucide-react";
 import { Alerta } from "@/components/pagina";
 import { Badge, Button, Card, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -70,15 +70,26 @@ export function DocumentosContratacao({ id }: { id: string }) {
     queryFn: () => api<Acompanhamento>(`/api/v1/contratacoes/${id}/assinatura`),
   });
   const assinar = useMutation({
-    mutationFn: () => api<Acompanhamento>(`/api/v1/contratacoes/${id}/assinatura`, { method: "POST" }),
-    onSuccess: async () => {
+    mutationFn: () => api<Acompanhamento & { email_enviado?: boolean }>(`/api/v1/contratacoes/${id}/assinatura`, { method: "POST" }),
+    onSuccess: async (resposta) => {
       setErro("");
-      setAviso("Documento enviado para assinatura. Envelope enviado.");
+      setAviso(resposta.data?.email_enviado === false
+        ? "Documento enviado para a ZapSign, mas o e-mail com o link não saiu. Use \"Reenviar e-mails de assinatura\" ou copie o link."
+        : "Documento enviado para assinatura. Cada parte recebeu o e-mail com o seu link.");
       setPainel(true);
       await client.invalidateQueries({ queryKey: ["contratacao-documentos", id] });
       await client.invalidateQueries({ queryKey: ["contratacao-assinatura", id] });
     },
     onError: (error) => setErro(error instanceof ApiError ? error.message : "A ZapSign não enviou a assinatura."),
+  });
+  const reenviar = useMutation({
+    mutationFn: () => api<{ enviados: string[] }>(`/api/v1/contratacoes/${id}/assinatura/emails`, { method: "POST" }),
+    onSuccess: (resposta) => {
+      setErro("");
+      const total = resposta.data?.enviados.length ?? 0;
+      setAviso(total === 1 ? "E-mail de assinatura reenviado para 1 parte." : `E-mails de assinatura reenviados para ${total} partes.`);
+    },
+    onError: (error) => setAviso(error instanceof ApiError ? error.message : "Os e-mails de assinatura não saíram."),
   });
   const linhas = query.data?.data ?? [];
 
@@ -180,6 +191,8 @@ export function DocumentosContratacao({ id }: { id: string }) {
           onFechar={() => setPainel(false)}
           onCopiar={(url) => void copiar(url)}
           onEnviar={() => assinar.mutate()}
+          reenviando={reenviar.isPending}
+          onReenviar={() => reenviar.mutate()}
         />
       ) : null}
     </Card>
@@ -195,7 +208,7 @@ function valorAssinatura(texto: string) {
   return "";
 }
 
-function AssinaturaPainel({ id, carregando, dados, falha, aviso, enviando, onFechar, onCopiar, onEnviar }: {
+function AssinaturaPainel({ id, carregando, dados, falha, aviso, enviando, onFechar, onCopiar, onEnviar, reenviando, onReenviar }: {
   id: string;
   carregando: boolean;
   dados?: Acompanhamento;
@@ -205,6 +218,8 @@ function AssinaturaPainel({ id, carregando, dados, falha, aviso, enviando, onFec
   onFechar: () => void;
   onCopiar: (url: string) => void;
   onEnviar: () => void;
+  reenviando: boolean;
+  onReenviar: () => void;
 }) {
   const partes = dados?.signatarios ?? [];
   const enviado = Boolean(dados?.enviado_em) || partes.some((item) => item.url);
@@ -274,6 +289,11 @@ function AssinaturaPainel({ id, carregando, dados, falha, aviso, enviando, onFec
               {!enviado ? (
                 <Button disabled={enviando} onClick={onEnviar}>
                   <Send size={16} /> {enviando ? "Enviando…" : "Enviar para assinatura"}
+                </Button>
+              ) : null}
+              {enviado && dados.status !== "Assinado" && partes.some((item) => item.url && item.status !== "Assinado") ? (
+                <Button variant="secondary" disabled={reenviando} onClick={onReenviar}>
+                  <Mail size={16} /> {reenviando ? "Reenviando…" : "Reenviar e-mails de assinatura"}
                 </Button>
               ) : null}
               <a className="inline-flex items-center gap-2 rounded-lg bg-white px-3.5 py-2 text-sm font-semibold text-navy-900 ring-1 ring-slate-200 hover:bg-slate-50" href={`/api/v1/contratacoes/${id}/rescisao.pdf`} target="_blank" rel="noreferrer">

@@ -168,7 +168,6 @@ export async function buildRescisaoPdf(dados: RescisaoPdfDados): Promise<Buffer>
     ["Candidato", dados.candidato],
     ["Empresa", dados.responsavelEmpresa || dados.empresa],
     ["Instituição de ensino", dados.diretor || dados.instituicao],
-    ["Agente de integração", "DNA Work"],
   ];
   const caixaLargura = (largura - 16) / 2;
   for (let i = 0; i < caixas.length; i += 2) {

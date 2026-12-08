@@ -18,6 +18,7 @@ import { CODIGOS_POR_STATUS, recusaPorStatus } from "../lib/vaga-status.js";
 import { presentContratacao } from "./presenters.js";
 import type { ProcessoService } from "./processo.service.js";
 import { cnpjParaDocumento } from "../lib/cobranca-pela-matriz.js";
+import { enviarModelo, textoHtml } from "../lib/email-modelo.js";
 
 type StoredResponse = { statusCode: number; body: unknown };
 
@@ -47,7 +48,15 @@ type DocRescisao = {
 
 type Assinante = { papel: string; nome: string; email: string };
 
-const PAPEIS = ["Candidato", "Empresa", "Instituição de Ensino Diretor", "Agente"];
+// A DNA Work (agente de integração) não assina a rescisão, como no TCE: a Lei 11.788/2008 não a põe entre as partes.
+const PAPEIS = ["Candidato", "Empresa", "Instituição de Ensino Diretor"];
+
+/** Modelo de e-mail (dna_work.emailsvinculo) com o link de assinatura de cada parte: os mesmos do TCE. A ZapSign não manda e-mail. */
+const MODELO_ASSINATURA: Record<string, string> = {
+  Candidato: "Assinatura Digital Candidato",
+  Empresa: "Assinatura Digital Empresa",
+  "Instituição de Ensino Diretor": "Assinatura Digital Instituição de Ensino",
+};
 
 /** Troca feita na tela para esta rescisão (JSON gravado em rescisao_documento.assinantes). */
 function lerAssinantes(valor: string | null | undefined): Assinante[] {
@@ -351,7 +360,42 @@ export class ContratacaoService {
       signers: signers.map((item) => ({ name: item.nome, email: item.email, external_id: item.papel })),
     });
     await this.persistirZap(id, doc, enviado, partes);
-    return this.acompanharAssinatura(id);
+    let emailEnviado = true;
+    try {
+      await this.enviarEmailsAssinatura(id);
+    } catch (error) {
+      // O documento já está na ZapSign: a falha do e-mail não desfaz o envio; os links seguem em "Copiar link".
+      emailEnviado = false;
+      console.error("Rescisão: e-mail de assinatura não saiu", error instanceof AppError ? `${error.code} ${error.message}` : error);
+    }
+    return { ...await this.acompanharAssinatura(id), email_enviado: emailEnviado };
+  }
+
+  /** Manda a cada parte que ainda não assinou o e-mail com o seu link da ZapSign. */
+  async enviarEmailsAssinatura(id: number) {
+    this.ensureReady();
+    const doc = await this.rescisaoAtual(id);
+    if (!doc.zapsign_token) throw new AppError(409, "RESCISAO_NAO_ENVIADA", "Envie a rescisão para assinatura antes de mandar os e-mails.");
+    const dados = await this.dadosPdf(id, doc);
+    const variaveis = {
+      "@Documento-Nome": textoHtml(doc.nome || dados.titulo),
+      "@Variaveis-Candidato": `<br> Nome do candidato: ${textoHtml(dados.candidato)}.`,
+      "@Variaveis-vaga": `<br> Vaga: ${textoHtml(dados.cargo || "Estágio")}`,
+      "@Variaveis-Empresa": `<br><br> Empresa: ${textoHtml(dados.empresa)}.`,
+    };
+    const enviados: string[] = [];
+    for (const item of lerPartes(doc.signatarios)) {
+      const modelo = MODELO_ASSINATURA[item.papel];
+      if (!modelo || !item.url || !item.email.includes("@") || item.status === "Assinado") continue;
+      await enviarModelo(this.db, this.config, modelo, { email: item.email, nome: item.nome }, {
+        ...variaveis,
+        "@Nome-Assinatura-Digital": textoHtml(item.nome),
+        "@Link-Assinatura-Digital": item.url,
+      });
+      enviados.push(item.email);
+    }
+    if (!enviados.length) throw new AppError(422, "EMAIL_AUSENTE", "Nenhuma parte pendente com e-mail e link de assinatura.");
+    return { enviados };
   }
 
   async receberAssinatura(payload: Record<string, unknown>): Promise<boolean> {
@@ -659,8 +703,7 @@ export class ContratacaoService {
     }
     const escola = await this.instituicao(base?.escola_id, base?.nome_escola);
     if (escola) partes.push(parte("Instituição de Ensino Diretor", escola.diretor || escola.nome, escola.email));
-    const agente = await this.agente();
-    if (agente) partes.push(parte("Agente", agente.nome, agente.email));
+    // Sem "Agente": rescisões antigas podem ter gravado a DNA Work nos assinantes; aplicarAssinantes só aceita PAPEIS.
     return aplicarAssinantes(partes, lerAssinantes(doc?.assinantes));
   }
 
@@ -683,26 +726,6 @@ export class ContratacaoService {
       diretor: row.diretor || "",
       email: limparEmail(row.email),
     };
-  }
-
-  private async agente() {
-    try {
-      const tem = await one<{ ok: string | null }>(this.db, `SELECT to_regclass('dna_work.agente_integracao')::text AS ok`);
-      if (!tem?.ok) return { nome: "DNA Work", email: "" };
-      const colunas = await one<{ email: string | null }>(this.db, `
-        SELECT column_name AS email FROM information_schema.columns
-        WHERE table_schema = 'dna_work' AND table_name = 'agente_integracao' AND column_name = 'email'
-      `);
-      if (!colunas?.email) return { nome: "DNA Work", email: "" };
-      const row = await one<{ nome: string | null; email: string | null }>(this.db, `
-        SELECT coalesce(nome_fantasia, razao_social, 'DNA Work') AS nome, email
-        FROM dna_work.agente_integracao
-        LIMIT 1
-      `);
-      return { nome: row?.nome || "DNA Work", email: limparEmail(row?.email) };
-    } catch {
-      return { nome: "DNA Work", email: "" };
-    }
   }
 
   private async dadosPdf(id: number, doc: DocRescisao): Promise<RescisaoPdfDados> {
@@ -767,9 +790,11 @@ export class ContratacaoService {
     const locais = base ?? lerPartes(doc.signatarios);
     const signatarios = (remoto.signers ?? []).map((signer) => {
       const email = limparEmail(signer.email);
-      const conhecido = locais.find((item) => item.email && item.email === email);
+      // O papel vai como external_id do signatário: vale mesmo quando duas partes usam o mesmo e-mail.
+      const papel = PAPEIS.includes(signer.external_id ?? "") ? signer.external_id! : null;
+      const conhecido = locais.find((item) => (papel ? item.papel === papel : item.email && item.email === email));
       return {
-        papel: conhecido?.papel || "Signatário",
+        papel: papel || conhecido?.papel || "Signatário",
         nome: signer.name || conhecido?.nome || email || "Signatário",
         email,
         status: rotuloAssinatura(signer.status),

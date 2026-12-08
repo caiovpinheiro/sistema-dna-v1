@@ -8,6 +8,7 @@ export type ZapSignerResult = {
   sign_url?: string;
   token?: string;
   signed_at?: string | null;
+  external_id?: string | null;
 };
 export type ZapDoc = {
   token?: string;

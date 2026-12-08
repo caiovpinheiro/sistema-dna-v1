@@ -437,6 +437,9 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   api.post("/api/v1/contratacoes/:id/assinatura", {
     schema: { tags: ["contratacoes"], params: z.object({ id: z.coerce.number().int().positive() }) },
   }, async (request) => ok(await services.contratacoes.solicitarAssinatura(request.params.id)));
+  api.post("/api/v1/contratacoes/:id/assinatura/emails", {
+    schema: { tags: ["contratacoes"], params: z.object({ id: z.coerce.number().int().positive() }) },
+  }, async (request) => ok(await services.contratacoes.enviarEmailsAssinatura(request.params.id)));
 
   api.get("/api/v1/processos", { schema: { tags: ["processos"], querystring: processoListSchema } }, async (request) => {
     const result = await services.processos.list(request.query);
