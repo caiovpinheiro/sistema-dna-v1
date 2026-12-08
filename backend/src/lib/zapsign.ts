@@ -1,6 +1,18 @@
 import { AppError } from "./errors.js";
 
-export type ZapSigner = { name: string; email: string; external_id?: string; papel?: string };
+/** envio_automatico: a própria ZapSign manda o link por e-mail assim que o documento é criado. */
+export type ZapSigner = { name: string; email: string; external_id?: string; papel?: string; envio_automatico?: boolean };
+
+/**
+ * Quem assina pela DNA Work (agente de integração) no TCE e na rescisão. Vem de DNA_ASSINANTE_NOME/EMAIL;
+ * sem elas, Eduardo Tang. Entra em todo documento enviado à ZapSign e recebe o link na hora.
+ */
+export function assinanteDna(config: { DNA_ASSINANTE_NOME?: string; DNA_ASSINANTE_EMAIL?: string }) {
+  return {
+    nome: config.DNA_ASSINANTE_NOME?.trim() || "Eduardo Tang",
+    email: config.DNA_ASSINANTE_EMAIL?.trim().toLowerCase() || "eduardo.tang@dnawork.ai",
+  };
+}
 export type ZapSignerResult = {
   name?: string;
   email?: string;
@@ -46,6 +58,7 @@ export async function criarDocumentoZapSign(input: {
         auth_mode: "tokenEmail",
         lock_email: true,
         external_id: signer.external_id,
+        ...(signer.envio_automatico ? { send_automatic_email: true } : {}),
       })),
       base64_pdf: input.pdf.toString("base64"),
     }),

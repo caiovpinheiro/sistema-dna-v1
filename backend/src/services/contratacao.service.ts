@@ -11,7 +11,7 @@ import { one } from "../repositories/sql.js";
 import { VagaRepository } from "../repositories/vaga.repository.js";
 import type { ContratacaoCreate, ContratacaoDataInicio, ContratacaoEncerrar, ContratacaoListQuery, ContratacaoTrocarVaga, RescisaoEditar } from "../schemas/contratacao.js";
 import { buildRescisaoPdf, type RescisaoPdfDados } from "../lib/rescisao-pdf.js";
-import { consultarDocumentoZapSign, criarDocumentoZapSign, type ZapDoc } from "../lib/zapsign.js";
+import { assinanteDna, consultarDocumentoZapSign, criarDocumentoZapSign, type ZapDoc } from "../lib/zapsign.js";
 import { moneyToNumber } from "../lib/money.js";
 import { contratosFaltantes } from "../lib/contrato-faltante.js";
 import { CODIGOS_POR_STATUS, recusaPorStatus } from "../lib/vaga-status.js";
@@ -348,7 +348,8 @@ export class ContratacaoService {
       name: doc.nome,
       externalId: `rescisao-${id}`,
       pdf,
-      signers: signers.map((item) => ({ name: item.nome, email: item.email, external_id: item.papel })),
+      // A DNA Work recebe o link da própria ZapSign assim que o documento sobe.
+      signers: signers.map((item) => ({ name: item.nome, email: item.email, external_id: item.papel, envio_automatico: item.papel === "Agente" })),
     });
     await this.persistirZap(id, doc, enviado, partes);
     return this.acompanharAssinatura(id);
@@ -659,9 +660,11 @@ export class ContratacaoService {
     }
     const escola = await this.instituicao(base?.escola_id, base?.nome_escola);
     if (escola) partes.push(parte("Instituição de Ensino Diretor", escola.diretor || escola.nome, escola.email));
-    const agente = await this.agente();
-    if (agente) partes.push(parte("Agente", agente.nome, agente.email));
-    return aplicarAssinantes(partes, lerAssinantes(doc?.assinantes));
+    // A troca feita na tela não vale para a DNA Work: quem assina por ela é sempre o assinante configurado.
+    const trocas = lerAssinantes(doc?.assinantes).filter((item) => item.papel !== "Agente");
+    const agente = this.agente();
+    partes.push(parte("Agente", agente.nome, agente.email));
+    return aplicarAssinantes(partes, trocas);
   }
 
   private async instituicao(id: string | null | undefined, nomeCadastro: string | null | undefined) {
@@ -685,24 +688,9 @@ export class ContratacaoService {
     };
   }
 
-  private async agente() {
-    try {
-      const tem = await one<{ ok: string | null }>(this.db, `SELECT to_regclass('dna_work.agente_integracao')::text AS ok`);
-      if (!tem?.ok) return { nome: "DNA Work", email: "" };
-      const colunas = await one<{ email: string | null }>(this.db, `
-        SELECT column_name AS email FROM information_schema.columns
-        WHERE table_schema = 'dna_work' AND table_name = 'agente_integracao' AND column_name = 'email'
-      `);
-      if (!colunas?.email) return { nome: "DNA Work", email: "" };
-      const row = await one<{ nome: string | null; email: string | null }>(this.db, `
-        SELECT coalesce(nome_fantasia, razao_social, 'DNA Work') AS nome, email
-        FROM dna_work.agente_integracao
-        LIMIT 1
-      `);
-      return { nome: row?.nome || "DNA Work", email: limparEmail(row?.email) };
-    } catch {
-      return { nome: "DNA Work", email: "" };
-    }
+  /** Quem assina pela DNA Work: sempre o assinante configurado (DNA_ASSINANTE_*), nunca o cadastro antigo do agente. */
+  private agente() {
+    return assinanteDna(this.config);
   }
 
   private async dadosPdf(id: number, doc: DocRescisao): Promise<RescisaoPdfDados> {

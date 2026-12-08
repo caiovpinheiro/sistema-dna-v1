@@ -14,7 +14,7 @@ import { preenchimentoDoCandidato, vagaParaTce, type CandidatoTce, type LinhaVag
 import { one } from "../repositories/sql.js";
 import { legacyToIso } from "../lib/dates.js";
 import { enviarModelo, textoHtml } from "../lib/email-modelo.js";
-import { criarDocumentoZapSign, excluirDocumentoZapSign } from "../lib/zapsign.js";
+import { assinanteDna, criarDocumentoZapSign, excluirDocumentoZapSign } from "../lib/zapsign.js";
 import { decodificarBase64, detectarTipo } from "../lib/curriculo/arquivo.js";
 import { enviarEmailMailjet } from "../lib/mailjet.js";
 import type { TermoService } from "./termo.service.js";
@@ -194,7 +194,7 @@ export class TceService {
       `, [
         id,
         `TCE - ${candidatoNome}`.slice(0, 200),
-        JSON.stringify(signatariosDe(campos, concedente)),
+        JSON.stringify(signatariosDe(campos, concedente, assinanteDna(this.config))),
         candidatoNome,
         empresaNome,
         id,
@@ -313,7 +313,7 @@ export class TceService {
       SET nome = $2, candidato_nome = $3, empresa_nome = $4, signatarios = $5::jsonb,
           status = 'gerado', zapsign_token = NULL, atualizado_em = now()
       WHERE id = $1
-    `, [id, `TCE - ${candidatoNome}`.slice(0, 200), candidatoNome, empresaNome, JSON.stringify(signatariosDe(campos, concedente))]);
+    `, [id, `TCE - ${candidatoNome}`.slice(0, 200), candidatoNome, empresaNome, JSON.stringify(signatariosDe(campos, concedente, assinanteDna(this.config)))]);
     return this.termos.get(id);
   }
 
@@ -508,7 +508,8 @@ export class TceService {
     const campos = payload?.campos;
     const concedente = payload?.empresa;
     if (!campos || !concedente) throw new AppError(404, "NAO_ENCONTRADO", "Dados do TCE não encontrados.");
-    const signers = signatariosDe(campos, concedente).filter((item) => item.email);
+    const dna = assinanteDna(this.config);
+    const signers = signatariosDe(campos, concedente, dna).filter((item) => item.email);
     if (!campos.email.trim() || !concedente.email.trim()) {
       throw new AppError(422, "EMAIL_AUSENTE", "O estagiário e a empresa precisam ter e-mail para a assinatura. Gere o TCE novamente com esses e-mails.");
     }
@@ -519,7 +520,8 @@ export class TceService {
       name: `TCE - ${campos.nome}`,
       externalId: id,
       pdf,
-      signers: signers.map((item) => ({ name: item.nome, email: item.email })),
+      // A DNA Work recebe o link da própria ZapSign assim que o TCE sobe.
+      signers: signers.map((item) => ({ name: item.nome, email: item.email, envio_automatico: item.email === dna.email })),
     });
     await this.db.query(`
       UPDATE dna_work.termo_estagio
@@ -800,12 +802,14 @@ function erroGravacao(error: unknown): AppError {
   return new AppError(500, "TCE_GRAVACAO", detalhe ? `Não foi possível gravar o TCE. ${detalhe}` : "Não foi possível gravar o TCE.");
 }
 
-function signatariosDe(campos: ManualData, concedente: Concedente) {
+/** Quem assina o TCE: a DNA Work (agente de integração) primeiro, depois estagiário, responsável, empresa e escola. */
+function signatariosDe(campos: ManualData, concedente: Concedente, dna: { nome: string; email: string }) {
   const lista = [
+    { nome: dna.nome, email: dna.email, status: "pendente", url: null as string | null },
     { nome: campos.nome, email: texto(campos.email).toLowerCase(), status: "pendente", url: null as string | null },
   ];
   const responsavel = texto(campos.email_responsavel).toLowerCase();
-  if (responsavel && responsavel !== lista[0].email) {
+  if (responsavel && responsavel !== lista[1].email) {
     lista.push({ nome: campos.nome_responsavel || "Responsável", email: responsavel, status: "pendente", url: null });
   }
   lista.push({ nome: concedente.representante || concedente.razao_social, email: texto(concedente.email).toLowerCase(), status: "pendente", url: null });

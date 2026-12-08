@@ -40,6 +40,9 @@ const envSchema = z.object({
   ZAPSIGN_API_URL: z.string().optional().default("https://api.zapsign.com.br"),
   ZAPSIGN_USER_TOKEN: z.string().optional().default(""),
   ZAPSIGN_AGENTE_ID: z.string().optional().default(""),
+  /** Quem assina pela DNA Work (agente de integração) no TCE e na rescisão, já no envio para a ZapSign. */
+  DNA_ASSINANTE_NOME: z.string().optional().transform((valor) => valor?.trim() || "Eduardo Tang"),
+  DNA_ASSINANTE_EMAIL: z.string().optional().transform((valor) => valor?.trim().toLowerCase() || "eduardo.tang@dnawork.ai"),
   PDF_STORAGE_DIR: z.string().optional().default(""),
   ASAAS_API_KEY: z.string().optional().default(""),
   ASAAS_API_URL: z.string().optional().default("https://api.asaas.com"),

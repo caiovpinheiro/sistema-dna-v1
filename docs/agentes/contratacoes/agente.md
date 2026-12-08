@@ -1,6 +1,6 @@
 # Agente — Contratações
 
-> Última revisão: 2026-12-07 (contratações também nascem do gerador de TCE, pelo mesmo `create`, quando o estagiário não tem contratação ativa na empresa; ver agente de Termos); 2026-12-07 ("Editar data de início" no card Datas da ficha: `PATCH /contratacoes/:id/data-inicio`); 2026-12-02 (situação "Desfeita", status 3: contratação desfeita pelo TCE sem rescisão; filtro de Situação ganhou "Desfeita"); 2026-12-01 (Editar rescisão: bloco "Quem assina" para trocar nome e e-mail das partes só nesta rescisão)
+> Última revisão: 2026-12-08 (quem assina pela DNA Work na rescisão é sempre o assinante configurado em `DNA_ASSINANTE_NOME`/`DNA_ASSINANTE_EMAIL`, padrão Eduardo Tang; não vem mais de `agente_integracao`, não muda no "Quem assina" e recebe o link da ZapSign por e-mail no envio); 2026-12-07 (contratações também nascem do gerador de TCE, pelo mesmo `create`, quando o estagiário não tem contratação ativa na empresa; ver agente de Termos); 2026-12-07 ("Editar data de início" no card Datas da ficha: `PATCH /contratacoes/:id/data-inicio`); 2026-12-02 (situação "Desfeita", status 3: contratação desfeita pelo TCE sem rescisão; filtro de Situação ganhou "Desfeita"); 2026-12-01 (Editar rescisão: bloco "Quem assina" para trocar nome e e-mail das partes só nesta rescisão)
 
 ## Para que serve
 
@@ -71,9 +71,9 @@ Banco: Postgres, schema `dna_work` (cópia do Lightsail). Nenhuma escrita no MyS
 - `dna_work.processo_seletivo` — etapa vira `contratado` e recebe `id_contratacao` (com movimento registrado).
 - `dna_work.api_idempotencia` — `chave`, `request_hash`, `status_code`, `response` da criação.
 - `dna_work.rescisao_documento` — uma linha por contratação (`id_contratacao` UNIQUE): `nome`, `motivo`, `motivo_interno`, `avaliacao`, `resumo`, `data_demissao`, `cargo`, `empresa`, `texto`, `assinatura`, `zapsign_token`, `sign_url`, `signatarios` (JSON em texto), `preview_url`, `enviado_em`, `assinantes` (JSON `[{papel, nome, email}]` com a troca de quem assina feita na tela; não é apagado ao editar). Tabela/colunas criadas em tempo de execução por `garantirRescisao` (`contratacao.repository.ts:134-157`) e também pela migration `prisma/migrations/20261028150000_rescisao_documento`.
-- Somente leitura: `dna_work.empresa`, `dna_work.modalidade_vaga`, `dna_work.instituicao` (diretor/e-mail da escola), `dna_work.agente_integracao` (signatário "Agente"), `dna_work.contratos_gerados`, `assinatura_digital`, `texto_contrato`, `usuario` (documentos históricos).
+- Somente leitura: `dna_work.empresa`, `dna_work.modalidade_vaga`, `dna_work.instituicao` (diretor/e-mail da escola), `dna_work.contratos_gerados`, `assinatura_digital`, `texto_contrato`, `usuario` (documentos históricos).
 
-Serviço externo: **ZapSign** (`lib/zapsign.ts`), variáveis `ZAPSIGN_API_URL`, `ZAPSIGN_API_TOKEN`, `ZAPSIGN_USER_TOKEN`, `ZAPSIGN_AGENTE_ID` (vira `folder_path`). Outras variáveis: `CONTRATACAO_STATUS_ATIVO`, `CONTRATACAO_STATUS_ENCERRADO`, `CONTRATACAO_STATUS_DESFEITO`, `COLABORADOR_STATUS_ATIVO`, `COLABORADOR_STATUS_INATIVO`, `VAGA_STATUS_OCUPADA`, `ALLOW_MULTIPLE_ACTIVE_LINKS` (`backend/src/config.ts:23-37`).
+Serviço externo: **ZapSign** (`lib/zapsign.ts`), variáveis `ZAPSIGN_API_URL`, `ZAPSIGN_API_TOKEN`, `ZAPSIGN_USER_TOKEN`, `ZAPSIGN_AGENTE_ID` (vira `folder_path`), `DNA_ASSINANTE_NOME` e `DNA_ASSINANTE_EMAIL` (quem assina pela DNA Work; vazias, usa o padrão de `assinanteDna` em `lib/zapsign.ts`). Outras variáveis: `CONTRATACAO_STATUS_ATIVO`, `CONTRATACAO_STATUS_ENCERRADO`, `CONTRATACAO_STATUS_DESFEITO`, `COLABORADOR_STATUS_ATIVO`, `COLABORADOR_STATUS_INATIVO`, `VAGA_STATUS_OCUPADA`, `ALLOW_MULTIPLE_ACTIVE_LINKS` (`backend/src/config.ts:23-37`).
 
 ## Regras e comportamentos importantes
 
@@ -131,7 +131,7 @@ Contrato faltante (aviso, não bloqueia):
 - Teste: `backend/test/contrato-faltante.test.ts`.
 
 Assinatura (`:256-309`, `:379-452`, `:511-536`):
-- Signatários: Candidato, Empresa (responsável), "Instituição de Ensino Diretor" (de `dna_work.instituicao` via `candidato.escola`) e "Agente" (`agente_integracao`, só se a tabela tiver coluna `email`). Só vai para a ZapSign quem tem e-mail com `@`; nenhum → 422 `EMAIL_AUSENTE`.
+- Signatários: Candidato, Empresa (responsável), "Instituição de Ensino Diretor" (de `dna_work.instituicao` via `candidato.escola`) e "Agente" (sempre `assinanteDna(config)`: `DNA_ASSINANTE_NOME`/`DNA_ASSINANTE_EMAIL`; a troca do "Quem assina" não vale para ele, a tela mostra os campos travados e o backend ignora o papel Agente em `rescisao_documento.assinantes`). O Agente vai com `send_automatic_email`: a própria ZapSign manda o link para ele assim que o documento é criado. Só vai para a ZapSign quem tem e-mail com `@`; nenhum → 422 `EMAIL_AUSENTE`.
 - `external_id` na ZapSign = `rescisao-<id>`; autenticação `tokenEmail`.
 - Sem rescisão gerada → 404 `RESCISAO_NAO_ENCONTRADA`. Sem `ZAPSIGN_API_TOKEN` → 503 `ZAPSIGN_NAO_CONFIGURADA`.
 - Status gravado: "Assinado" se todos assinaram ou documento `signed`, senão "Aguardando". Webhook marca "Assinado"/"Recusado" pelo `zapsign_token`.

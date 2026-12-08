@@ -387,7 +387,7 @@ export function RescisaoDetailPage() {
             <div className="grid gap-3">
               <div>
                 <span className="text-sm font-medium text-slate-700">Quem assina</span>
-                <p className="text-xs text-slate-500">Troque nome ou e-mail só nesta rescisão (por exemplo, um gerente que saiu da empresa). Muda a lista da ZapSign e os nomes no documento; os cadastros não mudam.</p>
+                <p className="text-xs text-slate-500">Troque nome ou e-mail só nesta rescisão (por exemplo, um gerente que saiu da empresa). Muda a lista da ZapSign e os nomes no documento; os cadastros não mudam. O agente de integração é sempre o assinante da DNA Work e não muda aqui.</p>
               </div>
               {assinantes.map((item, index) => (
                 <div key={item.papel} className="grid gap-2 sm:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
@@ -396,6 +396,7 @@ export function RescisaoDetailPage() {
                     aria-label={`Nome de ${ROTULO_PAPEL[item.papel] ?? item.papel}`}
                     placeholder="Nome"
                     value={item.nome}
+                    disabled={item.papel === "Agente"}
                     onChange={(event) => setAssinantes((atual) => atual.map((parte, i) => (i === index ? { ...parte, nome: event.target.value } : parte)))}
                   />
                   <Input
@@ -403,6 +404,7 @@ export function RescisaoDetailPage() {
                     aria-label={`E-mail de ${ROTULO_PAPEL[item.papel] ?? item.papel}`}
                     placeholder="E-mail"
                     value={item.email}
+                    disabled={item.papel === "Agente"}
                     onChange={(event) => setAssinantes((atual) => atual.map((parte, i) => (i === index ? { ...parte, email: event.target.value } : parte)))}
                   />
                 </div>
