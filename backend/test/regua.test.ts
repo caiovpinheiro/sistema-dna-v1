@@ -29,7 +29,7 @@ function fatura(parcial: Partial<FaturaAgrupada> & Pick<FaturaAgrupada, "id_cobr
     vencimento: parcial.vencimento ?? "2026-11-12",
     valor: parcial.valor,
     link_cobranca: null,
-    link_central: "https://sistema.dnawork.ai/Empresa/index.php",
+    link_central: "https://empresas.dnawork.ai",
     status_pagamento: parcial.status_pagamento,
     comprovante: false,
     data_baixa: null,

@@ -24,7 +24,8 @@ export const ETAPAS: EtapaRegua[] = [
   { etapa: "encaminhar", ordem: 9, dia: 26, label: "Encaminhar à tratativa", pendentes: true },
 ];
 
-export const LINK_CENTRAL = "https://sistema.dnawork.ai/Empresa/index.php";
+/** Portal das empresas (o "Central da empresa" do sistema antigo saiu do ar). */
+export const LINK_CENTRAL = "https://empresas.dnawork.ai";
 
 export function competenciaDe(valor: string): { ano: number; mes: number } {
   const match = /^(\d{4})-(\d{2})$/.exec(valor);

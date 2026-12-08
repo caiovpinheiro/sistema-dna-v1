@@ -1,9 +1,4 @@
-const WEBHOOK_URL = "https://sistema.dnawork.ai/webhook/empresa.php";
-const CACHE_MS = 5 * 60 * 1000;
-const TIMEOUT_MS = 8000;
-
 type VagaWebhook = Record<string, unknown> & { codigo?: string };
-type EmpresaWebhook = { vagas?: VagaWebhook[] };
 
 const DIAS = [
   { nome: "Segunda", campo: "segunda" },
@@ -14,9 +9,6 @@ const DIAS = [
   { nome: "Sábado", campo: "sab" },
   { nome: "Domingo", campo: "domindo" },
 ] as const;
-
-let cache: { em: number; horarios: Map<string, string> } | null = null;
-let emAndamento: Promise<Map<string, string>> | null = null;
 
 function texto(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -88,47 +80,4 @@ export function formatarHorario(vaga: VagaWebhook): string | null {
   if (folga) resultado += `, ${folga}`;
   else if (diasTrabalhados >= 6) resultado += ", com folga na semana";
   return resultado;
-}
-
-function parseWebhook(corpo: string): EmpresaWebhook[] {
-  const inicio = corpo.search(/[[{]/);
-  if (inicio < 0) return [];
-  const json = JSON.parse(corpo.slice(inicio)) as unknown;
-  if (Array.isArray(json)) return json as EmpresaWebhook[];
-  if (json && typeof json === "object") return Object.values(json as Record<string, EmpresaWebhook>);
-  return [];
-}
-
-async function carregar(): Promise<Map<string, string>> {
-  const response = await fetch(WEBHOOK_URL, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`webhook ${response.status}`);
-  const horarios = new Map<string, string>();
-  for (const empresa of parseWebhook(await response.text())) {
-    for (const vaga of empresa.vagas ?? []) {
-      const codigo = texto(vaga.codigo).toUpperCase();
-      if (!codigo || horarios.has(codigo)) continue;
-      const horario = formatarHorario(vaga);
-      if (horario) horarios.set(codigo, horario);
-    }
-  }
-  return horarios;
-}
-
-/** Horários por código de vaga. Se o webhook falhar, segue com o cache anterior ou sem horário. */
-export async function horariosPorCodigo(): Promise<Map<string, string>> {
-  if (cache && Date.now() - cache.em < CACHE_MS) return cache.horarios;
-  emAndamento ??= carregar()
-    .then((horarios) => {
-      cache = { em: Date.now(), horarios };
-      return horarios;
-    })
-    .catch(() => {
-      // Tenta de novo em 1 minuto em vez de esperar o timeout a cada busca.
-      cache = { em: Date.now() - CACHE_MS + 60_000, horarios: cache?.horarios ?? new Map<string, string>() };
-      return cache.horarios;
-    })
-    .finally(() => {
-      emAndamento = null;
-    });
-  return emAndamento;
 }
