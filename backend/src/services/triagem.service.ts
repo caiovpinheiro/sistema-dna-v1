@@ -62,6 +62,14 @@ type VagaPostgres = {
   numero: string | null;
   complemento: string | null;
   empresa_cep: string | null;
+  /** Endereço próprio da vaga (dna_work.vaga_endereco com CEP diferente do da empresa); null quando segue a empresa. */
+  vaga_logradouro: string | null;
+  vaga_numero: string | null;
+  vaga_complemento: string | null;
+  vaga_bairro: string | null;
+  vaga_cidade: string | null;
+  vaga_uf: string | null;
+  vaga_cep: string | null;
   prioridade: string | null;
 };
 
@@ -115,6 +123,26 @@ export function enderecoDaEmpresa(empresa: { logradouro?: string | null; numero?
   const rua = [limpo(empresa.logradouro), limpo(empresa.numero), limpo(empresa.complemento)].filter(Boolean).join(", ");
   const cep = digits(empresa.cep);
   return [rua, cep.length === 8 ? `CEP ${cep.slice(0, 5)}-${cep.slice(5)}` : ""].filter(Boolean).join(" · ");
+}
+
+/**
+ * Bairro/cidade e rua do cartão: o endereço próprio da vaga quando ela tem um (cadastro público num local que não é o do CNPJ);
+ * senão, o da empresa. Sem CEP na empresa, vale o da vaga (é o mesmo endereço: a vaga copia o da empresa).
+ */
+export function localDoCartao(vaga: Pick<VagaPostgres, "local" | "logradouro" | "numero" | "complemento" | "empresa_cep" | "cep"
+  | "vaga_logradouro" | "vaga_numero" | "vaga_complemento" | "vaga_bairro" | "vaga_cidade" | "vaga_uf" | "vaga_cep">) {
+  if (digits(vaga.vaga_cep).length === 8) {
+    const limpo = (valor: string | null) => String(valor ?? "").replace(/\s+/g, " ").trim();
+    const cidadeUf = [limpo(vaga.vaga_cidade), limpo(vaga.vaga_uf).toUpperCase()].filter(Boolean).join(" ");
+    return {
+      location: [limpo(vaga.vaga_bairro), cidadeUf].filter(Boolean).join(", "),
+      address: enderecoDaEmpresa({ logradouro: vaga.vaga_logradouro, numero: vaga.vaga_numero, complemento: vaga.vaga_complemento, cep: vaga.vaga_cep }),
+    };
+  }
+  return {
+    location: localDaEmpresa(vaga.local),
+    address: enderecoDaEmpresa({ logradouro: vaga.logradouro, numero: vaga.numero, complemento: vaga.complemento, cep: vaga.empresa_cep || vaga.cep }),
+  };
 }
 
 function prioridadeDe(valor: string | null | undefined): Prioridade {
@@ -182,10 +210,21 @@ export class TriagemService {
     const { rows } = await this.db.query<VagaPostgres>(
       `SELECT v.id::text AS id, v.vaga_id::text AS vaga_id, v.tipo_vaga, v.cargo, v.salario, v.beneficios, v.sexo, v.idade, v.idade_ate,
               v.horario, v.tipo_trabalho, v.cep, v.latitude, v.longitude, e.nome_fantasia, e.local,
-              e.logradouro, e.numero, e.complemento, e.cep AS empresa_cep, dv.prioridade
+              e.logradouro, e.numero, e.complemento, e.cep AS empresa_cep, dv.prioridade,
+              en.logradouro AS vaga_logradouro, en.numero AS vaga_numero, en.complemento AS vaga_complemento,
+              en.bairro AS vaga_bairro, en.cidade AS vaga_cidade, en.uf AS vaga_uf, en.cep AS vaga_cep
        FROM public.vaga v
        LEFT JOIN public.empresa e ON e.id = v.empresa_id
        LEFT JOIN dna_work.vaga dv ON dv.id_vaga = v.id::text
+       -- Endereço próprio da vaga (local diferente do CNPJ): vale ele no cartão.
+       LEFT JOIN LATERAL (
+         SELECT x.logradouro, x.numero, x.complemento, x.bairro, x.cidade, x.uf, x.cep
+         FROM dna_work.vaga_endereco x
+         WHERE x.comparador = dv.comparador
+           AND length(regexp_replace(coalesce(x.cep, ''), '\\D', '', 'g')) = 8
+           AND regexp_replace(coalesce(x.cep, ''), '\\D', '', 'g') <> regexp_replace(coalesce(e.cep, ''), '\\D', '', 'g')
+         LIMIT 1
+       ) en ON true
        WHERE v.tipo_vaga = ANY($1::int[])
          -- Só a vaga aberta no cadastro (dna_work.vaga.status 0): contratada, pausada ou fechada não aparece.
          AND (dv.id_vaga IS NULL OR dv.status::text = '0')
@@ -256,9 +295,7 @@ export class TriagemService {
         grupo: vaga.vaga_id || vaga.id,
         title: vaga.cargo?.trim() || "Vaga",
         company: vaga.nome_fantasia?.trim() || "",
-        location: localDaEmpresa(vaga.local),
-        // Sem CEP na empresa, vale o da vaga (é o mesmo endereço: a vaga copia o da empresa).
-        address: enderecoDaEmpresa({ logradouro: vaga.logradouro, numero: vaga.numero, complemento: vaga.complemento, cep: vaga.empresa_cep || vaga.cep }),
+        ...localDoCartao(vaga),
         contractType: Number(vaga.tipo_vaga) === 1 ? "Estágio" : "CLT",
         salaryLabel: salario > 0 ? moeda.format(salario) : "salário a combinar",
         hasBenefits: Boolean(vaga.beneficios?.trim()),

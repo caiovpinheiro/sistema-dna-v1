@@ -307,3 +307,24 @@ test("enderecoDaEmpresa: rua, número, complemento e CEP formatado; vazio sem na
   assert.equal(enderecoDaEmpresa({ cep: "123" }), "");
   assert.equal(enderecoDaEmpresa({}), "");
 });
+
+test("localDoCartao: endereço próprio da vaga vence o da empresa; sem ele, vale o da empresa", async () => {
+  const { localDoCartao } = await import("../src/services/triagem.service.js");
+  const empresa = {
+    local: "BARRA FUNDA - SAO PAULO / SP", logradouro: "DOUTOR ALFREDO DE CASTRO", numero: "200", complemento: null,
+    empresa_cep: "01155-060", cep: "01155-060",
+  };
+  const semEndereco = { vaga_logradouro: null, vaga_numero: null, vaga_complemento: null, vaga_bairro: null, vaga_cidade: null, vaga_uf: null, vaga_cep: null };
+  assert.deepEqual(localDoCartao({ ...empresa, ...semEndereco }), {
+    location: "BARRA FUNDA, SAO PAULO SP",
+    address: "DOUTOR ALFREDO DE CASTRO, 200 · CEP 01155-060",
+  });
+  assert.deepEqual(localDoCartao({
+    ...empresa,
+    vaga_logradouro: "Rua da Consolação", vaga_numero: null, vaga_complemento: null,
+    vaga_bairro: "Consolação", vaga_cidade: "São Paulo", vaga_uf: "sp", vaga_cep: "01309-020",
+  }), {
+    location: "Consolação, São Paulo SP",
+    address: "Rua da Consolação · CEP 01309-020",
+  });
+});

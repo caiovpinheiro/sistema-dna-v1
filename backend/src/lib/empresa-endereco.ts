@@ -82,9 +82,25 @@ export type EnderecoAtualizado = { id: string; antes: string; depois: string; la
 type Log = { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void };
 
 /**
+ * Condição SQL: a vaga `aliasVaga` (public.vaga) NÃO tem endereço próprio, ou seja, segue o endereço da empresa.
+ * Endereço próprio = dna_work.vaga_endereco da vaga com CEP completo e diferente do CEP da empresa (`cepEmpresa`),
+ * como a vaga aberta pelo cadastro público num local que não é o do CNPJ.
+ */
+export function vagaSegueEmpresaSql(aliasVaga: string, cepEmpresa: string) {
+  return `NOT EXISTS (
+    SELECT 1 FROM dna_work.vaga dv_end
+    JOIN dna_work.vaga_endereco en_end ON en_end.comparador = dv_end.comparador
+    WHERE dv_end.id_vaga = ${aliasVaga}.id::text
+      AND length(regexp_replace(coalesce(en_end.cep, ''), '\\D', '', 'g')) = 8
+      AND regexp_replace(coalesce(en_end.cep, ''), '\\D', '', 'g') <> regexp_replace(coalesce(${cepEmpresa}, ''), '\\D', '', 'g')
+  )`;
+}
+
+/**
  * A triagem mede a distância por public.empresa e public.vaga, que guardam uma cópia do endereço feita no cadastro.
  * Quando o endereço muda na ficha (dna_work.empresa), a cópia ficava velha e a distância saía da unidade antiga.
  * Aqui o endereço da ficha volta para a cópia, com latitude e longitude novas, na empresa e nas vagas dela.
+ * Vaga com endereço próprio (ver vagaSegueEmpresaSql) fica de fora: o endereço dela é tratado em sincronizarEnderecoDasVagas.
  */
 export async function sincronizarEnderecoEmpresas(
   db: Pool,
@@ -100,6 +116,7 @@ export async function sincronizarEnderecoEmpresas(
               SELECT 1 FROM public.vaga v
               WHERE v.empresa_id::text = p.id::text
                 AND regexp_replace(coalesce(v.cep, ''), '\\D', '', 'g') <> regexp_replace(coalesce(e.cep, ''), '\\D', '', 'g')
+                AND ${vagaSegueEmpresaSql("v", "e.cep")}
             ) AS vaga_divergente
      FROM public.empresa p
      JOIN dna_work.empresa e ON e.id_empresa::text = p.id::text
@@ -144,7 +161,8 @@ export async function sincronizarEnderecoEmpresas(
             ],
           );
           const resultado = await cliente.query(
-            "UPDATE public.vaga SET cep = $2, latitude = $3, longitude = $4 WHERE empresa_id::text = $1",
+            `UPDATE public.vaga v SET cep = $2, latitude = $3, longitude = $4
+             WHERE v.empresa_id::text = $1 AND ${vagaSegueEmpresaSql("v", "$2::text")}`,
             [linha.id, linha.cep, ponto.lat, ponto.lng],
           );
           vagas = resultado.rowCount ?? 0;
@@ -162,6 +180,74 @@ export async function sincronizarEnderecoEmpresas(
     } catch (error) {
       falhas.set(linha.id, Date.now());
       log.error({ id_empresa: linha.id, erro: error instanceof Error ? error.message : String(error) }, "endereço da empresa: falha ao atualizar");
+    }
+  }
+  return atualizadas;
+}
+
+type LinhaVagaEndereco = {
+  id: string;
+  cep: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  bairro: string | null;
+  cidade: string | null;
+  uf: string | null;
+};
+
+export type EnderecoVagaAtualizado = { id: string; cep: string; lat: number; lng: number };
+
+/**
+ * Vaga com endereço próprio (dna_work.vaga_endereco com CEP diferente do da empresa, ver vagaSegueEmpresaSql):
+ * public.vaga recebe o CEP e a coordenada desse endereço, que é o que a triagem e o n8n usam para medir a distância.
+ * Só mexe na vaga cujo CEP em public.vaga ainda é outro; depois de alinhada, é só uma consulta.
+ */
+export async function sincronizarEnderecoDasVagas(
+  db: Pool,
+  apiKey: string,
+  log: Log,
+  opcoes: { dry?: boolean } = {},
+): Promise<EnderecoVagaAtualizado[]> {
+  const { rows } = await db.query<LinhaVagaEndereco>(
+    `SELECT DISTINCT ON (v.id) v.id::text AS id, en.cep, en.logradouro, en.numero, en.bairro, en.cidade, en.uf
+     FROM public.vaga v
+     JOIN dna_work.vaga dv ON dv.id_vaga = v.id::text
+     JOIN dna_work.vaga_endereco en ON en.comparador = dv.comparador
+     JOIN dna_work.empresa e ON e.id_empresa::text = v.empresa_id::text
+     WHERE length(regexp_replace(coalesce(en.cep, ''), '\\D', '', 'g')) = 8
+       AND regexp_replace(coalesce(en.cep, ''), '\\D', '', 'g') <> regexp_replace(coalesce(e.cep, ''), '\\D', '', 'g')
+       AND regexp_replace(coalesce(en.cep, ''), '\\D', '', 'g') <> regexp_replace(coalesce(v.cep, ''), '\\D', '', 'g')
+     ORDER BY v.id`,
+  );
+  const agora = Date.now();
+  const pendentes = rows.filter((linha) => (falhas.get(`vaga:${linha.id}`) ?? 0) <= agora - PAUSA_FALHA_MS);
+  if (!pendentes.length) return [];
+  if (!apiKey) {
+    log.warn({ vagas: pendentes.map((linha) => linha.id) }, "endereço da vaga: GOOGLE_MAPS_API_KEY ausente, distância da triagem segue no endereço da empresa");
+    for (const linha of pendentes) falhas.set(`vaga:${linha.id}`, agora);
+    return [];
+  }
+  const atualizadas: EnderecoVagaAtualizado[] = [];
+  for (const linha of pendentes) {
+    const chave = `vaga:${linha.id}`;
+    const cep = digitos(linha.cep);
+    const cepFormatado = `${cep.slice(0, 5)}-${cep.slice(5)}`;
+    try {
+      const ponto = await geocodeEndereco(apiKey, cep, linha);
+      if (!ponto) {
+        falhas.set(chave, Date.now());
+        log.warn({ id_vaga: linha.id, cep: cepFormatado }, "endereço da vaga: Google não localizou o endereço da vaga");
+        continue;
+      }
+      if (!opcoes.dry) {
+        await db.query("UPDATE public.vaga SET cep = $2, latitude = $3, longitude = $4 WHERE id::text = $1", [linha.id, cepFormatado, ponto.lat, ponto.lng]);
+      }
+      falhas.delete(chave);
+      atualizadas.push({ id: linha.id, cep: cepFormatado, lat: ponto.lat, lng: ponto.lng });
+      log.info({ dry: Boolean(opcoes.dry), id_vaga: linha.id, cep: cepFormatado }, "endereço da vaga: triagem no endereço próprio da vaga");
+    } catch (error) {
+      falhas.set(chave, Date.now());
+      log.error({ id_vaga: linha.id, erro: error instanceof Error ? error.message : String(error) }, "endereço da vaga: falha ao atualizar");
     }
   }
   return atualizadas;

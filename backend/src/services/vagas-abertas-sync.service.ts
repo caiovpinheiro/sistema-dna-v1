@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 import type { AppConfig } from "../config.js";
 import { moneyToNumber } from "../lib/money.js";
 import { reagruparVagaIds, type MudancaVagaId } from "../lib/vaga-id.js";
-import { sincronizarEnderecoEmpresas, type EnderecoAtualizado } from "../lib/empresa-endereco.js";
+import { sincronizarEnderecoDasVagas, sincronizarEnderecoEmpresas, type EnderecoAtualizado } from "../lib/empresa-endereco.js";
 import type { Logger } from "./notion-sync.service.js";
 
 /** Colunas da grade no Lightsail, na numeração 1 domingo … 7 sábado. O Lightsail escreve "domindo". */
@@ -298,6 +298,15 @@ export class VagasAbertasSyncService {
           this.log.error({ slot, id_vaga: row.id_vaga, erro: error instanceof Error ? error.message : String(error) }, "sync vagas: falha ao apagar");
         }
       }
+    }
+
+    // 2b) Vaga com endereço próprio (vaga_endereco com CEP diferente do da empresa): a cópia acima entrou com a coordenada
+    // da empresa; aqui ela recebe o CEP e a coordenada do endereço da vaga.
+    try {
+      await sincronizarEnderecoDasVagas(this.db, this.config.GOOGLE_MAPS_API_KEY, this.log, { dry });
+    } catch (error) {
+      resultado.erros += 1;
+      this.log.error({ slot, erro: error instanceof Error ? error.message : String(error) }, "sync vagas: falha ao conferir o endereço próprio das vagas");
     }
 
     // 3) vaga_id no Postgres: o mesmo só para vagas repetidas da mesma empresa com todos os detalhes iguais.

@@ -1,6 +1,6 @@
 # Agente — Triagem
 
-> Última revisão: 2026-11-28 (novo seletor de vagas do Gerador de dossiês, com busca, filtros e painel de detalhes)
+> Última revisão: 2026-12-08 (vaga com endereço próprio: a busca mede e mostra o endereço da vaga, não o da empresa)
 
 ## Para que serve
 
@@ -38,7 +38,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - `backend/src/lib/jev/explicacao.ts`: comparação de termos feita pelo DNA Work, que não entra no score.
 - `backend/src/lib/curriculo/arquivo.ts` (`prepararCurriculo`: valida o tipo pelos bytes, limite de 5 MB, DOCX vira texto), `perfil.ts` (schema JSON da Luna, normalização, `perfilSuficiente`, `textoDoCurriculo`) e `cep.ts` (`cepDoCurriculo`: CEP escrito no currículo ou procurado no ViaCEP pelo endereço).
 - `backend/src/lib/dossie/prompts.ts`: `PROMPT_DOSSIE_CLT` e `PROMPT_DOSSIE_ESTAGIO`, copiados do workflow "gerador-dossies" do n8n.
-- `backend/src/lib/empresa-endereco.ts`: `sincronizarEnderecoEmpresas` (leva o endereço da ficha para `public.empresa` e `public.vaga`, com coordenada nova), `enderecoMudou`, `fichaCompleta`, `geocodeEndereco` (Google, endereço completo e depois CEP) e `enderecoParaGeocode`. Também usado pelo cadastro de empresa, pela edição da empresa e pelo sync de vagas.
+- `backend/src/lib/empresa-endereco.ts`: `sincronizarEnderecoEmpresas` (leva o endereço da ficha para `public.empresa` e `public.vaga`, com coordenada nova), `enderecoMudou`, `fichaCompleta`, `sincronizarEnderecoDasVagas` (vaga com endereço próprio recebe o CEP e a coordenada desse endereço em `public.vaga`), `vagaSegueEmpresaSql` (condição SQL "a vaga não tem endereço próprio"), `geocodeEndereco` (Google, endereço completo e depois CEP) e `enderecoParaGeocode`. Também usado pelo cadastro de empresa, pela edição da empresa e pelo sync de vagas.
 - `backend/src/lib/triagem-geo.ts`: `distanciaKm` (haversine), `geocodeCepServidor` (Google Geocoding primeiro, AwesomeAPI de reserva, cache de 24 h em memória) e `rotuloDoCep` (ViaCEP).
 - `backend/src/lib/horario-escala.ts`: `DIAS_ESCALA` e `textoDoHorario`, usados por `horarioDoEspelho`.
 - `backend/src/origem/crm-dna.ts`: `crmRequest` (CRM DNA).
@@ -83,7 +83,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 
 ## Regras e comportamentos importantes
 
-- **Endereço da empresa na busca**: cada cartão mostra, embaixo do bairro/cidade (`location`), a rua, o número, o complemento e o CEP da empresa (`address`, montado por `enderecoDaEmpresa` em `triagem.service.ts` a partir de `public.empresa`; sem CEP na empresa, usa o da vaga). Sem endereço, o cartão diz "Endereço da empresa não cadastrado". O texto copiado para a pessoa (`textoParaCandidato`) traz o endereço completo numa linha: `📍 Rua, número - bairro, cidade · CEP` (`enderecoParaTexto` em `frontend/src/lib/triagem-matching.ts`; sem `address`, fica só o bairro/cidade). No Gerador de dossiês, `listarVagas` devolve `endereco` do mesmo jeito: o filtro procura também nele e, com a vaga escolhida, aparece "Local da empresa" abaixo da lista.
+- **Endereço da empresa na busca**: cada cartão mostra, embaixo do bairro/cidade (`location`), a rua, o número, o complemento e o CEP da empresa (`address`, montado por `enderecoDaEmpresa` em `triagem.service.ts` a partir de `public.empresa`; sem CEP na empresa, usa o da vaga). Vaga com **endereço próprio** mostra o dela: ver o item abaixo. Sem endereço, o cartão diz "Endereço da empresa não cadastrado". O texto copiado para a pessoa (`textoParaCandidato`) traz o endereço completo numa linha: `📍 Rua, número - bairro, cidade · CEP` (`enderecoParaTexto` em `frontend/src/lib/triagem-matching.ts`; sem `address`, fica só o bairro/cidade). No Gerador de dossiês, `listarVagas` devolve `endereco` do mesmo jeito: o filtro procura também nele e, com a vaga escolhida, aparece "Local da empresa" abaixo da lista.
 - **Onde a pessoa mora no dossiê** (`cepDaPessoa`, `bairroCidadeDoCep` em `dossie.service.ts`): o CEP de `public.candidatos_dados` é numérico, então CEP que começa com 0 (01310-100) chegava como 1310100 e não servia. Agora o `SQL_CANDIDATO` devolve o CEP como texto com 8 dígitos (`lpad`), `cepDaPessoa` repõe o zero também no que vem do CRM (campo `cep` do painel do negócio, que completa o banco quando falta). Com o CEP, o ViaCEP dá "Bairro, Cidade/UF": a busca devolve `pessoa: { cep, bairroCidade }` (a tela mostra "Mora em: …", ou um aviso quando não há CEP ou o ViaCEP não acha, e usa o bairro como sugestão no campo "Bairro e cidade") e o `gerar` manda `bairro_cidade` à IA quando o operador não digitou. O CEP em si continua fora do prompt (`FORA_DO_PROMPT`). Sem negócio (como no MCP), nada disso é consultado.
 - **Filtro de vagas do Dossiê** (agora dentro do `SeletorVagaDossie`): usa `combinaBusca` (cada palavra em cargo, empresa, razão social, local, endereço, código ou tipo, em qualquer ordem e sem acento), com o histórico do navegador desligado.
 - **Filtros da busca** (triagem.service.ts:136-165):
@@ -102,6 +102,11 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - **Ponto da pessoa** (`origem` + `geocodeCepServidor`): o servidor localiza o CEP e guarda o resultado por 24 h em memória. A tela não manda mais coordenada; `lat`/`lng` no corpo ainda são aceitos, mas só valem se o servidor não localizar. Sem ponto, a resposta é 422 `CEP_NAO_LOCALIZADO`.
   - Por quê (2026-11-13): AwesomeAPI e BrasilAPI erram o ponto de vários CEPs. Para 04854-410 (Jardim Azano I), as duas deram um ponto perto do centro, a 26–27 km, e a Triagem mostrou vagas da Barra Funda "a 1,2 km". Em 10 CEPs reais, a BrasilAPI errou de 2,5 a 27 km em 9 e a AwesomeAPI errou em 2.
 - **Mesmo CEP = 0 km** (`distanciaDaVaga`): vaga com `cep` igual ao CEP pesquisado fica a 0 km, mesmo sem coordenada. O ponto da pessoa é o centro do CEP (AwesomeAPI/BrasilAPI) e o da empresa é o endereço completo (Google); para o mesmo endereço os dois chegam a divergir mais de 1 km.
+- **Vaga com endereço próprio** (2026-12-08): a vaga aberta pelo cadastro público num local que não é o do CNPJ grava esse local em `dna_work.vaga_endereco` (ligado pelo `comparador`). Conta como endereço próprio quando o CEP dele tem 8 dígitos e é **diferente** do CEP da empresa. Nesse caso:
+  - `public.vaga` recebe o CEP e a coordenada do endereço da vaga (`sincronizarEnderecoDasVagas`, no passo 2b do sync de vagas, que roda antes de cada busca). A distância passa a sair desse local, e o n8n, que lê `public.vaga`, também vê o local certo;
+  - o cartão mostra o bairro/cidade e a rua da vaga (`localDoCartao`), não os da empresa;
+  - `sincronizarEnderecoEmpresas` não toca nessa vaga (`vagaSegueEmpresaSql`): antes ela voltava para o endereço da empresa a cada busca.
+  - Caso de origem: Operador de Telemarketing da Telebank (código Pmxdnwxcd), empresa na Barra Funda e vaga na Rua da Consolação.
 - **Endereço atual da empresa** (`sincronizarEnderecoEmpresas`, chamado no começo de `buscar`, na edição da empresa e no começo do sync de vagas): a coordenada da vaga é copiada da empresa quando a vaga entra em `public.vaga`. Se o endereço mudar depois na ficha, a busca media pela unidade antiga. Agora, quando a ficha (CEP, rua e número, ignorando máscara, acento e caixa) diverge de `public.empresa`, ou alguma vaga da empresa tem outro CEP, o endereço é geocodificado de novo pelo Google e gravado na empresa e em todas as vagas dela.
   - Ficha incompleta (sem CEP de 8 dígitos, rua ou cidade) não sobrescreve nada.
   - Sem `GOOGLE_MAPS_API_KEY`, ou se o Google não achar o endereço, nada muda e a empresa só é tentada de novo depois de 1 hora (memória do processo). Logs: "endereço da empresa: …".
@@ -135,6 +140,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 ## Cuidados ao mudar
 
 - `horarioDoEspelho`, `localDaEmpresa` e `semHomeOffice` são exportados de `triagem.service.ts` e usados por `triagem-matching.service.ts` e `dossie.service.ts`. Mudar o formato de `public.vaga.horario` (gravado pelos syncs e pelo cadastro de vaga) afeta as três telas.
+- Endereço próprio da vaga = `vaga_endereco` com CEP diferente do da empresa. Se a empresa mudar de endereço depois, uma vaga antiga cujo `vaga_endereco` copiou o endereço velho da empresa passa a contar como endereço próprio e fica no endereço velho. Para corrigir, acerte o `vaga_endereco` da vaga.
 - A busca depende de `public.empresa` e `public.vaga` terem o endereço da ficha. Quem grava endereço de empresa em outro lugar deve chamar `sincronizarEnderecoEmpresas` (ou deixar o próximo ciclo/busca corrigir).
 - O contrato de `POST /triagem/vagas` (`{ originLabel, jobs: [{ id, title, company, location, address, contractType, salaryLabel, hasBenefits, homeOffice, schedule, schedules, distanceKm, prioridade }] }`) é coberto por `triagem-rotas.test.ts`. Não renomeie campos.
 - `textoParaCandidato` define a mensagem que vai ao candidato (emojis, numeração, fechamento). Ela é testada em `frontend/test/triagem-matching.test.ts`.
@@ -148,6 +154,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 ## Como testar
 
 - Abra `/triagem`, digite um CEP e clique em "Buscar vagas". Marque vagas e confira o texto e o botão "Copiar texto". Com uma só vaga marcada (ex.: Operador de Caixa), confira a foto e o "Copiar foto e texto"; no Windows, a área de transferência deve ter imagem e texto (`[System.Windows.Forms.Clipboard]::GetImage()` e `ContainsText()`).
+- Vaga com endereço próprio: busque pelo CEP 01415-910 com 10 km. O Operador de Telemarketing da Telebank deve aparecer a cerca de 1 km, com "Consolação, São Paulo SP" e a Rua da Consolação no cartão (não a Barra Funda da empresa). Teste de unidade: `localDoCartao` em `backend/test/triagem.test.ts`.
 - Ligue "Busca inteligente", envie um PDF de currículo e confira o CEP preenchido, os campos do perfil e as seções "Avaliadas pelo JEV", "Sem avaliação" e "Ainda não analisadas". Sem `JEV_API_URL`/`JEV_API_KEY`, aparece o aviso "Score JEV indisponível".
 - Abra `/triagem/dossie`, busque um telefone, escolha a vaga, envie o currículo e gere o dossiê. Só use "Salvar como nota no CRM" com um negócio de teste.
 - Testes do backend: `backend/test/triagem.test.ts` (horário, distância, Notion, ordem por prioridade alta/média/baixa), `triagem-inteligente.test.ts` (arquivo, currículo, JEV), `triagem-rotas.test.ts` (permissão, contrato, 503 sem chave) e `dossie.test.ts` (inclui os detalhes da lista de vagas e o banco sem as colunas do cadastro). Frontend: `frontend/test/seletor-vaga-dossie.test.ts` (ID curto, localização, busca e filtros do seletor).
