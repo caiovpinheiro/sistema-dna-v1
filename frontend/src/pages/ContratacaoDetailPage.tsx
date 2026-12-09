@@ -91,73 +91,115 @@ export function ContratacaoDetailPage() {
 }
 
 type TermoDaContratacao = { id: string; nome: string | null; status: string | null };
-type DataInicioResposta = Detail & { data_inicio_anterior: string | null; termos: TermoDaContratacao[] };
+type DatasResposta = Detail & {
+  antes: { inicio: string | null; fim: string | null; encerramento: string | null };
+  mudou: boolean;
+  rescisao: { refeita: boolean; reenviar: boolean };
+  termos: TermoDaContratacao[];
+};
 
-/** Card "Datas" com o "Editar data de início" (só contratação ativa). Não mexe no TCE: avisa o que fazer com ele. */
+/**
+ * Card "Datas" com o "Editar datas": início e previsão de fim (ativa ou encerrada) e encerramento (só encerrada).
+ * Não mexe no TCE; avisa o que fazer com ele e com a rescisão.
+ */
 function Datas({ data }: { data: Detail }) {
   const client = useQueryClient();
+  const encerrada = data.situacao === "encerrada";
+  const editavel = data.situacao === "ativa" || encerrada;
   const [aberto, setAberto] = useState(false);
-  const [inicio, setInicio] = useState(data.data_inicio ?? "");
+  const [inicio, setInicio] = useState("");
+  const [fim, setFim] = useState("");
+  const [encerramento, setEncerramento] = useState("");
   const [erro, setErro] = useState("");
-  const [resultado, setResultado] = useState<DataInicioResposta | null>(null);
+  const [resultado, setResultado] = useState<DatasResposta | null>(null);
+  function abrir() {
+    setInicio(data.data_inicio ?? "");
+    setFim(data.data_fim_prevista ?? "");
+    setEncerramento(data.data_encerramento ?? "");
+    setResultado(null);
+    setErro("");
+    setAberto(true);
+  }
   const salvar = useMutation({
-    mutationFn: () => api<DataInicioResposta>(`/api/v1/contratacoes/${data.id_contratacao}/data-inicio`, { method: "PATCH", body: JSON.stringify({ data_inicio: inicio }) }),
+    mutationFn: () => api<DatasResposta>(`/api/v1/contratacoes/${data.id_contratacao}/datas`, {
+      method: "PATCH",
+      body: JSON.stringify({ data_inicio: inicio, data_fim: fim || null, ...(encerrada && encerramento ? { data_encerramento: encerramento } : {}) }),
+    }),
     onSuccess: async (resposta) => {
       setResultado(resposta.data);
       setAberto(false);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["contratacao", String(data.id_contratacao)] }),
         client.invalidateQueries({ queryKey: ["contratacoes"] }),
+        client.invalidateQueries({ queryKey: ["contratacao-documentos"] }),
+        client.invalidateQueries({ queryKey: ["contratacao-assinatura"] }),
       ]);
     },
-    onError: (error) => setErro(error instanceof ApiError ? error.message : "Não foi possível mudar a data de início."),
+    onError: (error) => setErro(error instanceof ApiError ? error.message : "Não foi possível salvar as datas."),
   });
   const termos = resultado?.termos ?? [];
   const abertos = termos.filter((termo) => termo.status !== "assinado" && termo.status !== "cancelado");
   const assinados = termos.filter((termo) => termo.status === "assinado");
-  const mudou = resultado && resultado.data_inicio !== resultado.data_inicio_anterior;
   return (
     <Card className="grid content-start gap-4">
       <h2 className="text-[15px] font-bold text-navy-900">Datas</h2>
-      <dl className="grid gap-y-3">
-        <Par rotulo="Início"><span className="tabular-nums">{dateBr(data.data_inicio)}</span></Par>
-        <Par rotulo="Previsão de fim"><span className="tabular-nums">{dateBr(data.data_fim_prevista)}</span></Par>
-        <Par rotulo="Encerramento"><span className="tabular-nums">{dateBr(data.data_encerramento)}</span></Par>
-      </dl>
+      {!aberto ? (
+        <dl className="grid gap-y-3">
+          <Par rotulo="Início"><span className="tabular-nums">{dateBr(data.data_inicio)}</span></Par>
+          <Par rotulo="Previsão de fim"><span className="tabular-nums">{dateBr(data.data_fim_prevista)}</span></Par>
+          <Par rotulo="Encerramento"><span className="tabular-nums">{dateBr(data.data_encerramento)}</span></Par>
+        </dl>
+      ) : (
+        <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); setErro(""); salvar.mutate(); }}>
+          <label className="grid gap-1 text-sm">
+            <span className="text-xs text-slate-500">Início</span>
+            <Input type="date" aria-label="Início" value={inicio} onChange={(event) => setInicio(event.target.value)} required autoFocus />
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="text-xs text-slate-500">Previsão de fim (opcional)</span>
+            <Input type="date" aria-label="Previsão de fim" value={fim} onChange={(event) => setFim(event.target.value)} />
+          </label>
+          {encerrada ? (
+            <label className="grid gap-1 text-sm">
+              <span className="text-xs text-slate-500">Encerramento</span>
+              <Input type="date" aria-label="Encerramento" value={encerramento} onChange={(event) => setEncerramento(event.target.value)} required />
+            </label>
+          ) : null}
+          {encerrada ? (
+            <p className="text-xs text-slate-500">Se a rescisão ainda não foi assinada, ela é refeita com as datas novas e precisa ser enviada para assinatura de novo.</p>
+          ) : null}
+          {erro ? <Alerta>{erro}</Alerta> : null}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" className="h-10" disabled={!inicio || (encerrada && !encerramento) || salvar.isPending}>{salvar.isPending ? "Salvando…" : "Salvar"}</Button>
+            <Button type="button" variant="secondary" className="h-10" onClick={() => { setAberto(false); setErro(""); }}>Cancelar</Button>
+          </div>
+        </form>
+      )}
       {resultado ? (
         <div className="grid gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-          <p>{mudou ? <>Data de início alterada de <span className="tabular-nums">{dateBr(resultado.data_inicio_anterior)}</span> para <span className="tabular-nums">{dateBr(resultado.data_inicio)}</span>.</> : "A data de início já era esta; nada mudou."}</p>
-          {mudou && abertos.map((termo) => (
+          <p>{resultado.mudou ? "Datas salvas." : "As datas já eram estas; nada mudou."}</p>
+          {resultado.rescisao.refeita ? (
+            <p className="text-amber-800">
+              A rescisão foi refeita com as datas novas.{resultado.rescisao.reenviar ? " O envio anterior deixou de valer: " : " "}
+              <Link className="font-semibold text-cyan-700 hover:underline" to={`/contratacoes/rescisao/${data.id_contratacao}`}>{resultado.rescisao.reenviar ? "enviar para assinatura de novo" : "Abrir a rescisão"}</Link>.
+            </p>
+          ) : null}
+          {abertos.map((termo) => (
             <p key={termo.id} className="text-amber-800">
-              O TCE desta contratação continua com a data antiga.{" "}
+              O TCE desta contratação continua com as datas antigas.{" "}
               <Link className="font-semibold text-cyan-700 hover:underline" to={`/termos/${termo.id}/editar`}>Editar o TCE</Link>
               {termo.status !== "gerado" ? " e enviar para assinatura de novo." : "."}
             </p>
           ))}
-          {mudou && assinados.length ? (
-            <p className="text-amber-800">O TCE já assinado fica com a data antiga e não pode ser editado; para registrar a mudança, use um termo aditivo.</p>
+          {assinados.length ? (
+            <p className="text-amber-800">O TCE já assinado fica com as datas antigas e não pode ser editado; para registrar a mudança, use um termo aditivo.</p>
           ) : null}
-          {mudou && data.regime === "estagio" && !termos.length ? <p>Ainda não há TCE gerado: o "Gerar TCE" já vem com a data nova.</p> : null}
         </div>
       ) : null}
-      {data.situacao === "ativa" ? (
-        !aberto ? (
-          <Button variant="secondary" className="h-10 justify-self-start" onClick={() => { setAberto(true); setResultado(null); setErro(""); setInicio(data.data_inicio ?? ""); }}>
-            <CalendarDays size={16} /> Editar data de início
-          </Button>
-        ) : (
-          <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); setErro(""); salvar.mutate(); }}>
-            <label className="grid gap-1 text-sm">
-              <span className="text-xs text-slate-500">Nova data de início</span>
-              <Input type="date" aria-label="Nova data de início" value={inicio} onChange={(event) => setInicio(event.target.value)} required autoFocus />
-            </label>
-            {erro ? <Alerta>{erro}</Alerta> : null}
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" className="h-10" disabled={!inicio || salvar.isPending}>{salvar.isPending ? "Salvando…" : "Salvar"}</Button>
-              <Button type="button" variant="secondary" className="h-10" onClick={() => { setAberto(false); setErro(""); }}>Cancelar</Button>
-            </div>
-          </form>
-        )
+      {editavel && !aberto ? (
+        <Button variant="secondary" className="h-10 justify-self-start" onClick={abrir}>
+          <CalendarDays size={16} /> Editar datas
+        </Button>
       ) : null}
     </Card>
   );

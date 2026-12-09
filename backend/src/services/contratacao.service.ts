@@ -9,7 +9,7 @@ import { CandidatoRepository } from "../repositories/candidato.repository.js";
 import { ContratacaoRepository } from "../repositories/contratacao.repository.js";
 import { one } from "../repositories/sql.js";
 import { VagaRepository } from "../repositories/vaga.repository.js";
-import type { ContratacaoCreate, ContratacaoDataInicio, ContratacaoEncerrar, ContratacaoListQuery, ContratacaoTrocarVaga, RescisaoEditar } from "../schemas/contratacao.js";
+import type { ContratacaoCreate, ContratacaoDatas, ContratacaoEncerrar, ContratacaoListQuery, ContratacaoTrocarVaga, RescisaoEditar } from "../schemas/contratacao.js";
 import { buildRescisaoPdf, type RescisaoPdfDados } from "../lib/rescisao-pdf.js";
 import { consultarDocumentoZapSign, criarDocumentoZapSign, type ZapDoc } from "../lib/zapsign.js";
 import { moneyToNumber } from "../lib/money.js";
@@ -488,32 +488,83 @@ export class ContratacaoService {
   }
 
   /**
-   * Corrige a data de início de uma contratação ativa (contratação e colaborador).
-   * Não mexe nos TCEs: devolve os termos da contratação para a tela avisar que o documento
-   * continua com a data antiga até ser editado (ou, se assinado, até um termo aditivo).
+   * Corrige as datas de uma contratação (quando saíram erradas no sistema): início e previsão de fim de qualquer
+   * contratação ativa ou encerrada, e o encerramento da encerrada. O início vai também para o colaborador.
+   * Se houver rescisão: assinada bloqueia (as datas estão no documento); senão o documento é refeito com as datas
+   * novas e a assinatura volta do zero (precisa enviar de novo). Não mexe nos TCEs: devolve os termos da
+   * contratação para a tela avisar que eles continuam com a data antiga.
    */
-  async editarDataInicio(id: number, input: ContratacaoDataInicio) {
+  async editarDatas(id: number, input: ContratacaoDatas) {
     const client = await this.db.connect();
     try {
       await client.query("BEGIN");
       const current = await this.repo.lockById(client, id);
       if (!current) throw new AppError(404, "CONTRATACAO_NAO_ENCONTRADA", "Contratação não encontrada.");
-      if (current.status !== this.config.CONTRATACAO_STATUS_ATIVO || current.data_demicao) {
-        throw new AppError(409, "CONTRATACAO_NAO_ATIVA", "Só dá para mudar a data de início de uma contratação ativa.");
+      if (current.status === this.config.CONTRATACAO_STATUS_DESFEITO) {
+        throw new AppError(409, "CONTRATACAO_DESFEITA", "Esta contratação foi desfeita e não tem datas para corrigir.");
       }
-      const fim = legacyToIso(current.datafim);
-      if (fim && fim < input.data_inicio) {
+      const encerrada = current.status !== this.config.CONTRATACAO_STATUS_ATIVO || Boolean(current.data_demicao);
+      if (!encerrada && input.data_encerramento) {
+        throw new AppError(422, "ENCERRAMENTO_PELA_RESCISAO", "Para encerrar uma contratação ativa, faça a rescisão.");
+      }
+      const antes = {
+        inicio: legacyToIso(current.datainicio),
+        fim: legacyToIso(current.datafim),
+        encerramento: legacyToIso(current.data_demicao),
+      };
+      const depois = {
+        inicio: input.data_inicio,
+        fim: input.data_fim === undefined ? antes.fim : input.data_fim,
+        encerramento: encerrada ? (input.data_encerramento ?? antes.encerramento) : null,
+      };
+      if (depois.fim && depois.fim < depois.inicio) {
         throw new AppError(422, "INICIO_DEPOIS_DO_FIM", "A data de início não pode ser depois da previsão de fim do vínculo.");
       }
-      const anterior = legacyToIso(current.datainicio);
-      if (anterior !== input.data_inicio) await this.repo.corrigirDataInicio(client, id, isoToLegacy(input.data_inicio));
+      if (depois.encerramento && depois.encerramento < depois.inicio) {
+        throw new AppError(422, "DATA_ANTES_DO_INICIO", "A data de encerramento não pode ser antes do início do vínculo.");
+      }
+      const mudou = {
+        inicio: depois.inicio !== antes.inicio,
+        fim: depois.fim !== antes.fim,
+        encerramento: encerrada && depois.encerramento !== antes.encerramento,
+      };
+      const algumaMudanca = mudou.inicio || mudou.fim || mudou.encerramento;
+      const doc = (await this.repo.listarRescisoes(client, id))[0];
+      let rescisaoRefeita = false;
+      let rescisaoReenviar = false;
+      if (algumaMudanca) {
+        if (doc?.assinatura === "Assinado") {
+          throw new AppError(409, "RESCISAO_ASSINADA", "A rescisão desta contratação já foi assinada e mostra estas datas; elas não podem mais ser mudadas.");
+        }
+        await this.repo.corrigirDatas(client, id, {
+          inicio: isoToLegacy(depois.inicio),
+          fim: depois.fim ? isoToLegacy(depois.fim) : null,
+          demissao: mudou.encerramento && depois.encerramento ? isoToLegacy(depois.encerramento) : null,
+        });
+        if (doc) {
+          if (mudou.encerramento && depois.encerramento) {
+            await this.gravarRescisao(client, current, {
+              data_encerramento: depois.encerramento,
+              motivo: doc.motivo,
+              motivo_interno: doc.motivo_interno ?? undefined,
+              avaliacao: (doc.avaliacao || undefined) as RescisaoEditar["avaliacao"],
+              resumo: doc.resumo ?? undefined,
+            });
+          }
+          rescisaoReenviar = Boolean(doc.zapsign_token || doc.enviado_em);
+          await this.repo.zerarAssinaturaRescisao(client, id);
+          rescisaoRefeita = true;
+        }
+      }
       const saved = await this.repo.findById(client, id);
       const termos = await this.repo.listarTermosDaContratacao(client, id);
       await client.query("COMMIT");
       return {
         ...this.present(saved!),
-        data_inicio_anterior: anterior,
-        termos: termos.map((termo) => ({ id: termo.id, nome: termo.nome, status: termo.status })),
+        antes,
+        mudou: algumaMudanca,
+        rescisao: { refeita: rescisaoRefeita, reenviar: rescisaoReenviar },
+        termos: mudou.inicio || mudou.fim ? termos.map((termo) => ({ id: termo.id, nome: termo.nome, status: termo.status })) : [],
       };
     } catch (error) {
       await client.query("ROLLBACK");

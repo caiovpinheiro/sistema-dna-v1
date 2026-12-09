@@ -37,9 +37,14 @@ export const contratacaoTrocarVagaSchema = z.object({
   id_vaga: z.string().trim().min(1),
 });
 
-/** Corrige a data de início de uma contratação ativa. */
-export const contratacaoDataInicioSchema = z.object({
+/**
+ * Corrige as datas da contratação (ativa ou encerrada). data_fim: omitida mantém, null apaga a previsão.
+ * data_encerramento só vale para contratação encerrada (encerrar continua sendo pela rescisão).
+ */
+export const contratacaoDatasSchema = z.object({
   data_inicio: isoDateSchema,
+  data_fim: isoDateSchema.nullable().optional(),
+  data_encerramento: isoDateSchema.optional(),
 });
 
 export const contratacaoListSchema = z.object({
@@ -60,5 +65,5 @@ export type ContratacaoCreate = z.infer<typeof contratacaoCreateSchema>;
 export type ContratacaoEncerrar = z.infer<typeof contratacaoEncerrarSchema>;
 export type RescisaoEditar = z.infer<typeof rescisaoEditarSchema>;
 export type ContratacaoTrocarVaga = z.infer<typeof contratacaoTrocarVagaSchema>;
-export type ContratacaoDataInicio = z.infer<typeof contratacaoDataInicioSchema>;
+export type ContratacaoDatas = z.infer<typeof contratacaoDatasSchema>;
 export type ContratacaoListQuery = z.infer<typeof contratacaoListSchema>;

@@ -385,7 +385,7 @@ test("encerra contratação e preserva o histórico", async () => {
   assert.equal(candidate.statusCode, 200);
 });
 
-test("corrige a data de início de uma contratação ativa (contratação e colaborador)", async () => {
+test("corrige as datas da contratação: ativa (início e previsão) e encerrada com rescisão (refaz a rescisão)", async () => {
   const company = await call("POST", "/api/v1/empresas", {
     razao_social: "Empresa Data Inicio Ltda", cnpj: cnpj(61), email: "inicio@example.com",
   });
@@ -398,26 +398,45 @@ test("corrige a data de início de uma contratação ativa (contratação e cola
   }, { "idempotency-key": `inicio-${Date.now()}` });
   assert.equal(hired.statusCode, 201, hired.body);
   const id = hired.json().data.id_contratacao as number;
+  const url = `/api/v1/contratacoes/${id}/datas`;
 
-  const mudou = await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-01-05" });
+  const mudou = await call("PATCH", url, { data_inicio: "2027-01-05" });
   assert.equal(mudou.statusCode, 200, mudou.body);
   assert.equal(mudou.json().data.data_inicio, "2027-01-05");
-  assert.equal(mudou.json().data.data_inicio_anterior, "2026-12-15");
-  assert.deepEqual(mudou.json().data.termos, []);
-  assert.equal((await call("GET", `/api/v1/contratacoes/${id}`)).json().data.data_inicio, "2027-01-05");
+  assert.equal(mudou.json().data.data_fim_prevista, "2027-06-30");
+  assert.equal(mudou.json().data.antes.inicio, "2026-12-15");
+  assert.equal(mudou.json().data.mudou, true);
+  assert.deepEqual(mudou.json().data.rescisao, { refeita: false, reenviar: false });
   const colaborador = await db.query("SELECT data_inicio FROM dna_work.colaborador WHERE id_contratacao = $1", [id]);
   assert.equal(colaborador.rows[0].data_inicio, "2027/01/05");
 
-  const depoisDoFim = await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-07-01" });
-  assert.equal(depoisDoFim.statusCode, 422);
-  assert.equal(depoisDoFim.json().error.code, "INICIO_DEPOIS_DO_FIM");
-  assert.equal((await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-02-30" })).statusCode, 400);
+  const semFim = await call("PATCH", url, { data_inicio: "2027-01-05", data_fim: null });
+  assert.equal(semFim.json().data.data_fim_prevista, null);
+  assert.equal((await call("PATCH", url, { data_inicio: "2027-01-05", data_fim: "2027-07-30" })).json().data.data_fim_prevista, "2027-07-30");
+  assert.equal((await call("PATCH", url, { data_inicio: "2027-08-01" })).json().error.code, "INICIO_DEPOIS_DO_FIM");
+  assert.equal((await call("PATCH", url, { data_inicio: "2027-02-30" })).statusCode, 400);
+  assert.equal((await call("PATCH", url, { data_inicio: "2027-01-05", data_encerramento: "2027-03-01" })).json().error.code, "ENCERRAMENTO_PELA_RESCISAO");
 
-  assert.equal((await call("POST", `/api/v1/contratacoes/${id}/encerrar`, { data_encerramento: "2027-03-01" })).statusCode, 200);
-  const encerrada = await call("PATCH", `/api/v1/contratacoes/${id}/data-inicio`, { data_inicio: "2027-01-10" });
-  assert.equal(encerrada.statusCode, 409);
-  assert.equal(encerrada.json().error.code, "CONTRATACAO_NAO_ATIVA");
-  assert.equal((await call("PATCH", "/api/v1/contratacoes/99999999/data-inicio", { data_inicio: "2027-01-10" })).statusCode, 404);
+  // Encerrada pela rescisão: dá para corrigir as três datas; a rescisão é refeita com a data nova.
+  const demitida = await call("POST", `/api/v1/contratacoes/${id}/encerrar`, { data_encerramento: "2027-03-01", motivo: "Término de contrato", avaliacao: "Bom" });
+  assert.equal(demitida.statusCode, 200, demitida.body);
+  const encerrada = await call("PATCH", url, { data_inicio: "2027-01-10", data_fim: "2027-03-02", data_encerramento: "2027-03-02" });
+  assert.equal(encerrada.statusCode, 200, encerrada.body);
+  assert.equal(encerrada.json().data.data_inicio, "2027-01-10");
+  assert.equal(encerrada.json().data.data_encerramento, "2027-03-02");
+  assert.equal(encerrada.json().data.situacao, "encerrada");
+  assert.equal(encerrada.json().data.rescisao.refeita, true);
+  const rescisao = (await call("GET", `/api/v1/contratacoes/${id}/rescisao`)).json().data;
+  assert.equal(rescisao.data_demissao, "2027-03-02");
+  assert.equal(rescisao.motivo, "Término de contrato");
+  assert.equal((await call("PATCH", url, { data_inicio: "2027-01-10", data_encerramento: "2027-01-01" })).json().error.code, "DATA_ANTES_DO_INICIO");
+
+  // Rescisão assinada: as datas estão no documento e não mudam mais.
+  await db.query("UPDATE dna_work.rescisao_documento SET assinatura = 'Assinado' WHERE id_contratacao = $1", [id]);
+  const assinada = await call("PATCH", url, { data_inicio: "2027-01-11" });
+  assert.equal(assinada.statusCode, 409);
+  assert.equal(assinada.json().error.code, "RESCISAO_ASSINADA");
+  assert.equal((await call("PATCH", "/api/v1/contratacoes/99999999/datas", { data_inicio: "2027-01-10" })).statusCode, 404);
 });
 
 test("aba Rescisão: quem foi demitido com rescisão continua na busca e a rescisão pode ser editada até ser assinada", async () => {
