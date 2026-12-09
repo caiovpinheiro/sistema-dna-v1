@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Copy, Download, ExternalLink, GraduationCap, Mail, Paperclip, Pencil, Printer, RefreshCw, Send, Undo2 } from "lucide-react";
+import { AlertTriangle, Check, Copy, Download, ExternalLink, Eye, EyeOff, GraduationCap, Mail, Paperclip, Pencil, Printer, RefreshCw, Send, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
@@ -54,6 +54,44 @@ function PdfPreview({ id }: { id: string }) {
   if (erro) return <Alerta>{erro}</Alerta>;
   if (!url) return <Skeleton className="h-[720px]" />;
   return <iframe title="Prévia do TCE" src={url} className="h-[720px] w-full rounded-xl border border-slate-200" />;
+}
+
+/** Mostra na própria página o termo assinado em papel que foi anexado (PDF em iframe, foto como imagem). */
+function ArquivoAssinadoPreview({ id }: { id: string }) {
+  const [arquivo, setArquivo] = useState<{ url: string; imagem: boolean } | null>(null);
+  const [erro, setErro] = useState("");
+  useEffect(() => {
+    let objectUrl = "";
+    let active = true;
+    fetch(`/api/v1/tce/${id}/assinado-papel`, { credentials: "include", cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          const corpo = await response.json().catch(() => null) as { error?: { message?: string } } | null;
+          throw new Error(corpo?.error?.message || "Não foi possível abrir o termo assinado.");
+        }
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setArquivo({ url: objectUrl, imagem: blob.type.startsWith("image/") });
+      })
+      .catch((error: unknown) => { if (active) setErro(error instanceof Error ? error.message : "Não foi possível abrir o termo assinado."); });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [id]);
+  if (erro) return <Alerta>{erro}</Alerta>;
+  if (!arquivo) return <Skeleton className="h-[720px]" />;
+  if (arquivo.imagem) {
+    return (
+      <div className="max-h-[720px] overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
+        <img src={arquivo.url} alt="Termo assinado em papel anexado" className="mx-auto max-w-full" />
+      </div>
+    );
+  }
+  return <iframe title="Termo assinado em papel" src={arquivo.url} className="h-[720px] w-full rounded-xl border border-slate-200" />;
 }
 
 /**
@@ -242,6 +280,7 @@ export function TermoDetailPage() {
   const [aviso, setAviso] = useState("");
   const [copiado, setCopiado] = useState("");
   const [desfazendo, setDesfazendo] = useState(false);
+  const [vendoAssinado, setVendoAssinado] = useState(false);
   const query = useQuery({ queryKey: ["termo", id], queryFn: () => api<Termo>(`/api/v1/termos/${id}`) });
   const email = useMutation({
     mutationFn: () => api(`/api/v1/tce/${id}/email`, { method: "POST" }),
@@ -394,9 +433,19 @@ export function TermoDetailPage() {
               </p>
             </div>
             {data.arquivo_assinado ? (
-              <a href={data.arquivo_assinado} target="_blank" rel="noreferrer"><Button type="button"><Download size={16} /> {data.assinado_papel_em ? "Baixar termo assinado" : "Baixar PDF assinado"}</Button></a>
+              <div className="flex flex-wrap gap-2">
+                {data.assinado_papel_em ? (
+                  <Button type="button" variant="secondary" aria-expanded={vendoAssinado} onClick={() => setVendoAssinado((atual) => !atual)}>
+                    {vendoAssinado ? <><EyeOff size={16} /> Ocultar termo assinado</> : <><Eye size={16} /> Ver termo assinado</>}
+                  </Button>
+                ) : null}
+                {data.assinado_papel_em
+                  ? <a href={data.arquivo_assinado} download><Button type="button"><Download size={16} /> Baixar termo assinado</Button></a>
+                  : <a href={data.arquivo_assinado} target="_blank" rel="noreferrer"><Button type="button"><Download size={16} /> Baixar PDF assinado</Button></a>}
+              </div>
             ) : null}
           </div>
+          {data.assinado_papel_em && vendoAssinado ? <ArquivoAssinadoPreview key={data.assinado_papel_em} id={data.id} /> : null}
           <ul className="grid">
             {signers.map((signer) => (
               <li key={signer.email} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 py-3">
