@@ -43,6 +43,31 @@ function MensagemVaga({ texto, cargo }: { texto: string; cargo: string }) {
   );
 }
 
+/** Copia só o código da vaga (o mesmo do Notion), para o consultor colar no negócio do CRM. */
+function CopiarCodigo({ codigo }: { codigo: string }) {
+  const [copiado, setCopiado] = useState(false);
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(codigo);
+      setCopiado(true);
+      window.setTimeout(() => setCopiado(false), 2000);
+    } catch {
+      setCopiado(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void copiar()}
+      title={copiado ? "Código copiado" : "Copiar código"}
+      aria-label={copiado ? "Código copiado" : `Copiar código ${codigo}`}
+      className="ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 align-middle text-xs font-semibold text-cyan-700 hover:bg-cyan-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500"
+    >
+      {copiado ? <Check size={14} /> : <Copy size={14} />} {copiado ? "Copiado" : "Copiar"}
+    </button>
+  );
+}
+
 type Job = {
   mensagem?: string;
   id_vaga: string; cargo: string; id_empresa: string; nome_fantasia: string | null; razao_social: string | null;
@@ -151,7 +176,7 @@ export function VagaDetailPage() {
             <p className="text-sm text-slate-500">
               <Link className="font-semibold text-cyan-700 hover:underline" to={`/empresas/${data.id_empresa}`}>{data.nome_fantasia || data.razao_social}</Link>
               {" · "}<span className="tabular-nums">{money(data.salario)}</span>
-              {data.codigo ? <>{" · "}Código <span className="tabular-nums">{data.codigo}</span></> : null}
+              {data.codigo ? <>{" · "}Código <span className="tabular-nums">{data.codigo}</span><CopiarCodigo codigo={data.codigo} /></> : null}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

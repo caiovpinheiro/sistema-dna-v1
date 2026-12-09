@@ -872,7 +872,14 @@ export class CadastroService {
     for (let tentativa = 0; tentativa < 8; tentativa += 1) {
       const prefixo = Array.from({ length: 3 }, () => letras[randomInt(letras.length)]).join("");
       const codigo = `${prefixo}-${String(randomInt(10000)).padStart(4, "0")}`;
-      const pg = await this.db.query("SELECT codigo FROM dna_work.codigo_vaga WHERE codigo = $1 LIMIT 1", [codigo]);
+      // Confere as duas listas: há códigos antigos que estão só em dna_work.vaga e não em dna_work.codigo_vaga.
+      const pg = await this.db.query(
+        `SELECT 1 FROM dna_work.codigo_vaga WHERE upper(btrim(codigo)) = upper(btrim($1))
+         UNION ALL
+         SELECT 1 FROM dna_work.vaga WHERE upper(btrim(codigo)) = upper(btrim($1))
+         LIMIT 1`,
+        [codigo],
+      );
       if (!pg.rows[0]) return codigo;
     }
     throw new AppError(503, "CODIGO_INDISPONIVEL", "Não foi possível gerar um código de vaga livre.");

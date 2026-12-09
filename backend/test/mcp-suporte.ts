@@ -71,7 +71,7 @@ async function criarBanco(): Promise<{ url: string; limpar(): Promise<void> }> {
   // CREATE TABLE IF NOT EXISTS: assim a versão uuid do local-dev (outras suítes) não substitui esta.
   await cliente.query(`
     CREATE TABLE IF NOT EXISTS public.grupo (id serial PRIMARY KEY, nome text NOT NULL);
-    CREATE TABLE IF NOT EXISTS public.empresa (id text PRIMARY KEY, nome_fantasia text, grupo_id integer, cnpj text, local text, cep text, latitude double precision, longitude double precision);
+    CREATE TABLE IF NOT EXISTS public.empresa (id text PRIMARY KEY, nome_fantasia text, grupo_id integer, cnpj text, local text, cep text, logradouro text, numero text, complemento text, latitude double precision, longitude double precision);
     CREATE TABLE IF NOT EXISTS public.cargo (id serial PRIMARY KEY, nome text, descricao text, requisitos text);
     CREATE TABLE IF NOT EXISTS public.vaga (
       id text PRIMARY KEY, vaga_id text, empresa_id text, tipo_vaga integer, cargo text, cargo_id integer, salario numeric, beneficios text,
