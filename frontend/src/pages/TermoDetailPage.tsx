@@ -8,7 +8,8 @@ import { Badge, Button, Card, Skeleton, Textarea } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { dateBr, textoPlano } from "@/lib/format";
 
-type Signatario = { nome: string; email: string; status: string; url: string | null };
+type Papel = "estagiario" | "responsavel" | "empresa" | "escola";
+type Signatario = { nome: string; email: string; status: string; url: string | null; papel?: Papel | null };
 type Termo = {
   id: string;
   id_contratacao: number | null;
@@ -19,7 +20,29 @@ type Termo = {
   candidato_nome: string | null;
   empresa_nome: string | null;
   assinado_papel_em?: string | null;
+  id_candidato?: string | null;
+  id_empresa?: string | null;
+  escola_busca?: string | null;
 };
+
+/** Para onde leva o nome de cada signatário: ficha do candidato (estagiário e responsável), da empresa ou a consulta de Instituições. */
+function linkDoSignatario(termo: Termo, papel: Papel | null | undefined): { href: string; titulo: string } | null {
+  if ((papel === "estagiario" || papel === "responsavel") && termo.id_candidato) return { href: `/candidatos/${termo.id_candidato}`, titulo: "Abrir a ficha do candidato" };
+  if (papel === "empresa" && termo.id_empresa) return { href: `/empresas/${termo.id_empresa}`, titulo: "Abrir a ficha da empresa" };
+  if (papel === "escola" && termo.escola_busca) return { href: `/instituicoes?q=${encodeURIComponent(termo.escola_busca)}`, titulo: "Abrir a instituição em Instituições" };
+  return null;
+}
+
+function NomeSignatario({ termo, signer, padrao }: { termo: Termo; signer: Signatario; padrao?: string }) {
+  const nome = signer.nome || padrao || "";
+  const link = linkDoSignatario(termo, signer.papel);
+  if (!link) return <p className="text-sm font-semibold text-slate-700">{nome}</p>;
+  return (
+    <p className="text-sm font-semibold">
+      <Link to={link.href} title={link.titulo} className="text-cyan-700 hover:underline">{nome}</Link>
+    </p>
+  );
+}
 
 const labels: Record<string, string> = {
   gerado: "Gerado",
@@ -396,7 +419,7 @@ export function TermoDetailPage() {
             <ul className="grid gap-2">
               {signers.map((signer) => (
                 <li key={`${signer.nome}-${signer.email}`} className="rounded-lg bg-slate-50 px-3 py-2">
-                  <p className="text-sm font-semibold text-slate-700">{signer.nome || "Signatário"}</p>
+                  <NomeSignatario termo={data} signer={signer} padrao="Signatário" />
                   <p className="truncate text-xs text-slate-500">{signer.email || "Sem e-mail"}</p>
                 </li>
               ))}
@@ -450,7 +473,7 @@ export function TermoDetailPage() {
             {signers.map((signer) => (
               <li key={signer.email} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 py-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-700">{signer.nome}</p>
+                  <NomeSignatario termo={data} signer={signer} />
                   <p className="truncate text-xs text-slate-500">{signer.email}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

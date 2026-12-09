@@ -1,6 +1,6 @@
 # Agente — Instituições
 
-> Última revisão: 2026-11-16 (pesquisa inteligente nas buscas)
+> Última revisão: 2026-12-09 (Consultar aceita `?q=` na URL: abre já pesquisando, usado pelo link da escola na ficha do TCE); 2026-11-16 (pesquisa inteligente nas buscas)
 
 ## Para que serve
 
@@ -10,7 +10,7 @@ Consulta as instituições de ensino (escolas e faculdades) cadastradas no siste
 
 | Rota | Componente | Arquivo | O que mostra |
 | --- | --- | --- | --- |
-| `/instituicoes` (menu "Consultar") | `ConsultarInstituicoesPage` | `frontend/src/pages/NovasAbasPage.tsx:564-695` | Título "Instituições de ensino" (`CabecalhoPagina`). Filtros em `CampoFiltro`: Buscar (razão social, fantasia, CNPJ, telefone, e-mail; ícone de busca), Tipo de ensino, Convênio (Todas/Conveniadas/Sem convênio), Cidade, UF e botão Pesquisar. `ResumoResultados` com total e "Limpar filtros". Tabela `data-table` (blocos em telas estreitas): Instituição (fantasia, razão social embaixo), CNPJ/INEP, Tipo de ensino, Convênio (selo Conveniada/Sem convênio + período), Experiência (estrelas), Local (cidade/UF, bairro embaixo). Paginação de 20 no rodapé. |
+| `/instituicoes` (menu "Consultar") | `ConsultarInstituicoesPage` | `frontend/src/pages/NovasAbasPage.tsx:564-695` | Aceita `?q=` na URL (abre com a busca preenchida e aplicada; o nome da escola na ficha do TCE leva para cá com o CNPJ/INEP). Título "Instituições de ensino" (`CabecalhoPagina`). Filtros em `CampoFiltro`: Buscar (razão social, fantasia, CNPJ, telefone, e-mail; ícone de busca), Tipo de ensino, Convênio (Todas/Conveniadas/Sem convênio), Cidade, UF e botão Pesquisar. `ResumoResultados` com total e "Limpar filtros". Tabela `data-table` (blocos em telas estreitas): Instituição (fantasia, razão social embaixo), CNPJ/INEP, Tipo de ensino, Convênio (selo Conveniada/Sem convênio + período), Experiência (estrelas), Local (cidade/UF, bairro embaixo). Paginação de 20 no rodapé. |
 | `/instituicoes/nova` (menu "Cadastrar") | `CadastrarInstituicaoPage` | `frontend/src/pages/NovasAbasPage.tsx:697-770` | "Nova instituição de ensino" no padrão do Gerar TCE: quatro blocos numerados (Instituição; Direção e representante legal, com subgrupos Diretor e Representante que assina o TCE; Contato; Endereço) numa grade de 12 colunas (UF, número e CEP curtos), e painel lateral fixo com os campos principais preenchidos por bloco e "Salvar instituição" (só com razão social de 3+ letras). Ao salvar, tela "Instituição cadastrada" com aviso dos campos que não tinham coluna no banco, "Ver instituições" e "Cadastrar outra". |
 
 Ids de permissão: `instituicoes` e `instituicoes-nova` (`frontend/src/components/shell.tsx:41-44`, `:72-73`).

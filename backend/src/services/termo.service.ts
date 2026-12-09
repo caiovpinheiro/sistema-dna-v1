@@ -43,6 +43,27 @@ function mapStatus(eventType: string, status: string, signers: Signatario[]): st
   return "enviado";
 }
 
+export type PapelSignatario = "estagiario" | "responsavel" | "empresa" | "escola";
+
+/** E-mails de cada parte no TCE gravado, na mesma ordem de `signatariosDe` (tce.service.ts). */
+export type EmailsDasPartes = Partial<Record<PapelSignatario, string | null | undefined>>;
+
+/**
+ * Descobre o papel de cada signatário pelo e-mail (a lista gravada só tem nome e e-mail).
+ * Cada papel é usado uma vez, na ordem estagiário, responsável, empresa, escola; sem correspondência fica null.
+ */
+export function papeisDosSignatarios(signatarios: Signatario[], emails: EmailsDasPartes): Array<PapelSignatario | null> {
+  const ordem: PapelSignatario[] = ["estagiario", "responsavel", "empresa", "escola"];
+  const usados = new Set<PapelSignatario>();
+  return signatarios.map((signatario) => {
+    const email = (signatario.email ?? "").trim().toLowerCase();
+    if (!email) return null;
+    const papel = ordem.find((item) => !usados.has(item) && (emails[item] ?? "").trim().toLowerCase() === email) ?? null;
+    if (papel) usados.add(papel);
+    return papel;
+  });
+}
+
 export class TermoService {
   constructor(private readonly db: Pool, private readonly config: AppConfig) {}
 
@@ -61,6 +82,48 @@ export class TermoService {
       ORDER BY t.criado_em DESC
       LIMIT 200
     `, params);
+  }
+
+  /**
+   * Termo com o que a ficha precisa para ligar cada signatário à página dele: candidato (estagiário e responsável),
+   * empresa e, para a escola, o texto para pesquisar em Instituições (não há ficha de instituição).
+   */
+  async getComPartes(id: string) {
+    const termo = await this.get(id);
+    const tces = await one<{ ok: string | null }>(this.db, "SELECT to_regclass('public.tces')::text AS ok");
+    const extra = await one<{
+      id_candidato: string | null; id_empresa: string | null;
+      email: string | null; email_responsavel: string | null; empresa_email: string | null;
+      escola_email: string | null; escola_cnpj: string | null; nome_escola: string | null;
+    }>(this.db, `
+      SELECT cv.id_candidato::text AS id_candidato,
+             coalesce(cv.id_empresa::text, ${tces?.ok ? "tc.empresa_id::text" : "NULL"}) AS id_empresa,
+             ${tces?.ok ? `tc.payload->'campos'->>'email' AS email,
+             tc.payload->'campos'->>'email_responsavel' AS email_responsavel,
+             tc.payload->'empresa'->>'email' AS empresa_email,
+             tc.payload->'campos'->>'escola_email' AS escola_email,
+             tc.payload->'campos'->>'escola_cnpj_inep' AS escola_cnpj,
+             tc.payload->'campos'->>'nome_escola' AS nome_escola` : `NULL AS email, NULL AS email_responsavel, NULL AS empresa_email,
+             NULL AS escola_email, NULL AS escola_cnpj, NULL AS nome_escola`}
+      FROM dna_work.termo_estagio t
+      LEFT JOIN dna_work.conratacaovaga cv ON cv.id_contratacao = t.id_contratacao
+      ${tces?.ok ? "LEFT JOIN public.tces tc ON tc.id::text = t.id::text" : ""}
+      WHERE t.id = $1
+    `, [id]).catch(() => null);
+    const papeis = papeisDosSignatarios(termo.signatarios ?? [], {
+      estagiario: extra?.email,
+      responsavel: extra?.email_responsavel,
+      empresa: extra?.empresa_email,
+      escola: extra?.escola_email,
+    });
+    const escolaDigitos = (extra?.escola_cnpj ?? "").replace(/\D/g, "");
+    return {
+      ...termo,
+      signatarios: (termo.signatarios ?? []).map((signatario, indice) => ({ ...signatario, papel: papeis[indice] })),
+      id_candidato: extra?.id_candidato ?? null,
+      id_empresa: extra?.id_empresa ?? null,
+      escola_busca: (escolaDigitos.length >= 8 ? escolaDigitos : (extra?.nome_escola ?? "").trim()) || null,
+    };
   }
 
   async get(id: string): Promise<TermoRow> {

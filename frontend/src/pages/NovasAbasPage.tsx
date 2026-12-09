@@ -574,7 +574,10 @@ function Experiencia({ nota }: { nota: string | null }) {
 }
 
 export function ConsultarInstituicoesPage() {
-  const [busca, setBusca] = useState<Record<string, string>>({});
+  // ?q= vem de links de outras páginas (ex.: nome da escola na ficha do TCE).
+  const [params] = useSearchParams();
+  const qInicial = params.get("q")?.trim() ?? "";
+  const [busca, setBusca] = useState<Record<string, string>>(() => (qInicial ? { q: qInicial } : {} as Record<string, string>));
   const [pagina, setPagina] = useState(1);
   // Muda ao limpar os filtros, para os campos (não controlados) voltarem ao vazio.
   const [versao, setVersao] = useState(0);
@@ -603,7 +606,7 @@ export function ConsultarInstituicoesPage() {
           onSubmit={(event) => { event.preventDefault(); repetirOuBuscar(lerFiltros(event, ["q", "ensino", "conveniada", "cidade", "uf"]), busca, pagina, () => void result.refetch(), (novo) => { setBusca(novo); setPagina(1); }); }}
         >
           <CampoFiltro rotulo="Buscar" className="sm:col-span-2 lg:col-span-1">
-            <BuscaInteligente name="q" ariaLabel="Buscar" placeholder="Nome, CNPJ, telefone ou e-mail" sugerir={sugerirInstituicoes} />
+            <BuscaInteligente name="q" ariaLabel="Buscar" placeholder="Nome, CNPJ, telefone ou e-mail" sugerir={sugerirInstituicoes} defaultValue={busca.q ?? ""} />
           </CampoFiltro>
           <CampoFiltro rotulo="Tipo de ensino">
             <Select name="ensino" aria-label="Tipo de ensino" defaultValue="Todos">

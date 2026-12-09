@@ -485,7 +485,7 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   });
   api.get("/api/v1/termos/:id", {
     schema: { tags: ["termos"], params: z.object({ id: z.string().uuid() }) },
-  }, async (request) => ok(await services.termos.get(request.params.id)));
+  }, async (request) => ok(await services.termos.getComPartes(request.params.id)));
   api.delete("/api/v1/termos/:id", {
     schema: { tags: ["termos"], params: z.object({ id: z.string().uuid() }) },
   }, async (request) => {
