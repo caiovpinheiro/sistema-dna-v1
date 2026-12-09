@@ -27,7 +27,7 @@ export const rescisaoEditarSchema = z.object({
   resumo: z.string().trim().max(8000).optional(),
   /** Quem assina esta rescisão (nome e e-mail por parte). Vale só para esta rescisão; não muda os cadastros. */
   assinantes: z.array(z.object({
-    papel: z.enum(["Candidato", "Empresa", "Instituição de Ensino Diretor", "Agente"]),
+    papel: z.enum(["Candidato", "Responsável legal", "Empresa", "Instituição de Ensino Diretor", "Agente"]),
     nome: z.string().trim().min(1, "Informe o nome de quem assina.").max(200),
     email: z.union([z.literal(""), z.string().trim().toLowerCase().email("E-mail de quem assina inválido.").max(200)]),
   })).max(4).optional(),

@@ -82,3 +82,14 @@ test("vaga de estágio: precisa dizer se aceita ensino médio", () => {
   const clt = vagaCadastroSchema.safeParse({ ...vaga, tipo: "clt", carga_horaria: "44" });
   assert.equal(clt.success, true);
 });
+
+test("vaga e modelo: texto do horário escrito à mão é aceito até 255 letras", () => {
+  const vaga = {
+    empresa_id: "33333333-3333-3333-3333-333333333333", tipo: "clt", carga_horaria: "44", salario: "1800,00", cargo_id: "11111111-1111-1111-1111-111111111111",
+    horario_entrada: "11:00", horario_saida: "16:30", sexo: "I", idade: 18, idade_ate: 40, atividades: "Atender clientes", quantidade: 1,
+  };
+  const texto = "Segunda a sexta, 11:00 às 16:30; um sábado sim, outro não";
+  const ok = vagaCadastroSchema.safeParse({ ...vaga, texto_horario: `  ${texto}  ` });
+  assert.equal(ok.success && ok.data.texto_horario, texto);
+  assert.ok(mensagens(vagaCadastroSchema.safeParse({ ...vaga, texto_horario: "x".repeat(256) })).includes("O texto do horário pode ter até 255 letras."));
+});

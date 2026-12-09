@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS public.cargo (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS cargo_chave_unica ON public.cargo (chave);
 ALTER TABLE public.vaga ADD COLUMN IF NOT EXISTS cargo_id uuid REFERENCES public.cargo (id) ON DELETE SET NULL, ADD COLUMN IF NOT EXISTS descricao text, ADD COLUMN IF NOT EXISTS requisitos text;
+ALTER TABLE public.vaga_repetida ADD COLUMN IF NOT EXISTS texto_horario text;
 ALTER TABLE public.vaga_repetida ADD COLUMN IF NOT EXISTS cargo_id uuid REFERENCES public.cargo (id) ON DELETE SET NULL, ADD COLUMN IF NOT EXISTS descricao text, ADD COLUMN IF NOT EXISTS requisitos text;
 CREATE INDEX IF NOT EXISTS vaga_cargo_id ON public.vaga (cargo_id);
 CREATE INDEX IF NOT EXISTS vaga_repetida_cargo_id ON public.vaga_repetida (cargo_id);
@@ -242,6 +243,8 @@ type RepetidaLinha = {
   idade_ate: number | null;
   atividades: string | null;
   horario: string | null;
+  /** Texto do horário escrito à mão no modelo (o campo horario continua com o texto por dia, que remonta a grade). */
+  texto_horario?: string | null;
   cargo_id: string | null;
   descricao: string | null;
   requisitos: string | null;
@@ -253,7 +256,7 @@ function atividadesLegiveis(valor: string | null) {
   return (valor ?? "").replace(/,(\S)/g, ", $1").replace(/,\s*$/g, "").trim();
 }
 
-const CAMPOS_REPETIDA = "id, vaga_id, empresa_id, grupo_id, tipo_vaga, cargo, salario, carga_horaria, sexo, idade, idade_ate, atividades, horario, cargo_id, descricao, requisitos, beneficios";
+const CAMPOS_REPETIDA = "id, vaga_id, empresa_id, grupo_id, tipo_vaga, cargo, salario, carga_horaria, sexo, idade, idade_ate, atividades, horario, texto_horario, cargo_id, descricao, requisitos, beneficios";
 const DIAS_HORARIO = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sab"] as const;
 type DiaHorario = (typeof DIAS_HORARIO)[number];
 
@@ -371,6 +374,7 @@ function formularioDaLinha(row: RepetidaLinha) {
     domingo_saida: agenda.domingo.saida,
     escala,
     folga,
+    texto_horario: row.texto_horario?.trim() ?? "",
   };
 }
 
@@ -647,9 +651,9 @@ export class CadastroService {
     const horas = aCombinar
       ? { ...Object.fromEntries(DIAS_ESCALA.flatMap((dia) => [[`${dia}_entrada`, "0"], [`${dia}_saida`, "0"]])), entrada: "0", saida: "0" } as ReturnType<typeof horasDaVaga>
       : horasDaVaga({ ...input, horario_entrada: input.horario_entrada!, horario_saida: input.horario_saida! });
-    const textoCarga = aCombinar
+    const textoCarga = input.texto_horario?.trim() || (aCombinar
       ? textoACombinar(DIAS_ESCALA.map((dia) => { const d = aCombinar.dias[dia]; return d ? { horas: d.horas_dia, intervalo: d.intervalo } : null; }))
-      : textoDaVaga({ ...input, horario_entrada: input.horario_entrada!, horario_saida: input.horario_saida! }, horas);
+      : textoDaVaga({ ...input, horario_entrada: input.horario_entrada!, horario_saida: input.horario_saida! }, horas));
     // Dia sem horário é folga ("0"), como nas vagas antigas e no sync do Notion; vazio faria a grade usar o horário base.
     for (const dia of DIAS_ESCALA) {
       if (!horas[`${dia}_entrada`] || !horas[`${dia}_saida`]) {
@@ -910,7 +914,7 @@ export class CadastroService {
         tipo_vaga: TIPO_MODELO[String(row.tipo_vaga)] ?? "Estágio",
         salario: salarioTexto(row.salario) || "—",
         carga_horaria: formulario.carga_horaria,
-        horario,
+        horario: formulario.texto_horario || horario,
       };
     });
   }
@@ -947,6 +951,7 @@ export class CadastroService {
         km: 30,
         atividades: input.atividades,
         horario: textoDoModelo(input, horas),
+        texto_horario: input.texto_horario?.trim() || null,
         beneficios: input.beneficios?.trim() || null,
       },
     };
@@ -968,11 +973,11 @@ export class CadastroService {
       try {
         await pg.query(
           `INSERT INTO public.vaga_repetida (
-            id, vaga_id, tipo_vaga, cargo, cargo_id, descricao, requisitos, salario, carga_horaria, sexo, idade, idade_ate, km, atividades, horario, beneficios
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+            id, vaga_id, tipo_vaga, cargo, cargo_id, descricao, requisitos, salario, carga_horaria, sexo, idade, idade_ate, km, atividades, horario, beneficios, texto_horario
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
           [
             modelo.id, modelo.vaga_id, linha.tipo_vaga, linha.cargo, cargo.id, linha.descricao, linha.requisitos, linha.salario, linha.carga_horaria,
-            linha.sexo, linha.idade, linha.idade_ate, linha.km, linha.atividades, linha.horario, linha.beneficios,
+            linha.sexo, linha.idade, linha.idade_ate, linha.km, linha.atividades, linha.horario, linha.beneficios, linha.texto_horario,
           ],
         );
       } finally {
@@ -996,11 +1001,11 @@ export class CadastroService {
       try {
         await pg.query(
           `UPDATE public.vaga_repetida SET tipo_vaga=$2, cargo=$3, cargo_id=$4, descricao=$5, requisitos=$6, salario=$7, carga_horaria=$8,
-             sexo=$9, idade=$10, idade_ate=$11, km=$12, atividades=$13, horario=$14, beneficios=$15
+             sexo=$9, idade=$10, idade_ate=$11, km=$12, atividades=$13, horario=$14, beneficios=$15, texto_horario=$16
            WHERE vaga_id = $1`,
           [
             vagaId, linha.tipo_vaga, linha.cargo, cargo.id, linha.descricao, linha.requisitos, linha.salario, linha.carga_horaria,
-            linha.sexo, linha.idade, linha.idade_ate, linha.km, linha.atividades, linha.horario, linha.beneficios,
+            linha.sexo, linha.idade, linha.idade_ate, linha.km, linha.atividades, linha.horario, linha.beneficios, linha.texto_horario,
           ],
         );
       } finally {

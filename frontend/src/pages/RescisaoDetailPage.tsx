@@ -62,10 +62,14 @@ type RescisaoSalva = {
   assinantes?: Assinante[];
 };
 
-type Assinante = { papel: string; nome: string; email: string };
+type Assinante = { papel: string; nome: string; email: string; opcional?: boolean };
+
+/** Ordem das partes; as que a rescisão ainda não tem entram vazias em "Quem assina" para poder incluir. */
+const PAPEIS_ASSINATURA = ["Candidato", "Responsável legal", "Empresa", "Instituição de Ensino Diretor"];
 
 const ROTULO_PAPEL: Record<string, string> = {
   Candidato: "Candidato",
+  "Responsável legal": "Responsável legal do estagiário",
   Empresa: "Responsável da empresa",
   "Instituição de Ensino Diretor": "Diretor da instituição",
   Agente: "Agente de integração",
@@ -172,7 +176,7 @@ export function RescisaoDetailPage() {
         motivo_interno: motivoInterno,
         avaliacao: avaliacao || undefined,
         resumo,
-        assinantes: assinantes.map((item) => ({ papel: item.papel, nome: item.nome.trim(), email: item.email.trim() })),
+        assinantes: assinantes.filter((item) => item.nome.trim()).map((item) => ({ papel: item.papel, nome: item.nome.trim(), email: item.email.trim() })),
       }),
     }),
     onSuccess: async () => {
@@ -198,7 +202,11 @@ export function RescisaoDetailPage() {
     setAvaliacao(AVALIACOES.find((item) => item === salva.avaliacao) ?? "");
     setResumo(salva.resumo ?? "");
     setMotivoInterno(salva.motivo_interno ?? "");
-    setAssinantes((salva.assinantes ?? []).map((item) => ({ ...item })));
+    const atuais = (salva.assinantes ?? []).map((item) => ({ ...item }));
+    const faltando = PAPEIS_ASSINATURA
+      .filter((papel) => papel !== "Candidato" && papel !== "Empresa" && !atuais.some((item) => item.papel === papel))
+      .map((papel) => ({ papel, nome: "", email: "", opcional: true }));
+    setAssinantes([...atuais, ...faltando].sort((a, b) => PAPEIS_ASSINATURA.indexOf(a.papel) - PAPEIS_ASSINATURA.indexOf(b.papel)));
     setMessage("");
     setSalvo("");
     setPrevia(false);
@@ -211,7 +219,7 @@ export function RescisaoDetailPage() {
       setMessage("Preencha o motivo e a data de demissão.");
       return;
     }
-    if (assinantes.some((item) => !item.nome.trim())) {
+    if (assinantes.some((item) => !item.opcional && !item.nome.trim())) {
       setMessage("Informe o nome de todos que assinam.");
       return;
     }
@@ -387,14 +395,14 @@ export function RescisaoDetailPage() {
             <div className="grid gap-3">
               <div>
                 <span className="text-sm font-medium text-slate-700">Quem assina</span>
-                <p className="text-xs text-slate-500">Troque nome ou e-mail só nesta rescisão (por exemplo, um gerente que saiu da empresa). Muda a lista da ZapSign e os nomes no documento; os cadastros não mudam.</p>
+                <p className="text-xs text-slate-500">Troque nome ou e-mail só nesta rescisão (por exemplo, um gerente que saiu da empresa) ou preencha quem estiver faltando, como o responsável legal ou a escola. Linha vazia não assina. Muda a lista da ZapSign e os nomes no documento; os cadastros não mudam.</p>
               </div>
               {assinantes.map((item, index) => (
                 <div key={item.papel} className="grid gap-2 sm:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
                   <span className="text-sm font-semibold text-navy-900">{ROTULO_PAPEL[item.papel] ?? item.papel}</span>
                   <Input
                     aria-label={`Nome de ${ROTULO_PAPEL[item.papel] ?? item.papel}`}
-                    placeholder="Nome"
+                    placeholder={item.opcional ? "Nome (vazio = não assina)" : "Nome"}
                     value={item.nome}
                     onChange={(event) => setAssinantes((atual) => atual.map((parte, i) => (i === index ? { ...parte, nome: event.target.value } : parte)))}
                   />

@@ -49,11 +49,12 @@ type DocRescisao = {
 type Assinante = { papel: string; nome: string; email: string };
 
 // A DNA Work (agente de integração) não assina a rescisão, como no TCE: a Lei 11.788/2008 não a põe entre as partes.
-const PAPEIS = ["Candidato", "Empresa", "Instituição de Ensino Diretor"];
+const PAPEIS = ["Candidato", "Responsável legal", "Empresa", "Instituição de Ensino Diretor"];
 
 /** Modelo de e-mail (dna_work.emailsvinculo) com o link de assinatura de cada parte: os mesmos do TCE. A ZapSign não manda e-mail. */
 const MODELO_ASSINATURA: Record<string, string> = {
   Candidato: "Assinatura Digital Candidato",
+  "Responsável legal": "Assinatura Digital Responsável Candidato",
   Empresa: "Assinatura Digital Empresa",
   "Instituição de Ensino Diretor": "Assinatura Digital Instituição de Ensino",
 };
@@ -701,10 +702,56 @@ export class ContratacaoService {
     if (base?.empresa_nome || empresaEmail) {
       partes.push(parte("Empresa", base?.empresa_responsavel || base?.empresa_nome || "Empresa", empresaEmail));
     }
+    const doTce = await this.partesDoTce(id);
+    if (doTce.responsavel) partes.splice(candidatoEmail || base?.candidato_nome ? 1 : 0, 0, parte("Responsável legal", doTce.responsavel.nome, doTce.responsavel.email));
     const escola = await this.instituicao(base?.escola_id, base?.nome_escola);
-    if (escola) partes.push(parte("Instituição de Ensino Diretor", escola.diretor || escola.nome, escola.email));
+    // Sem escola no cadastro do candidato (ou sem e-mail dela), vale a escola preenchida no TCE desta contratação.
+    const escolaTce = doTce.escola;
+    if (escola && (escola.email || !escolaTce?.email)) {
+      partes.push(parte("Instituição de Ensino Diretor", escola.diretor || escolaTce?.diretor || escola.nome, escola.email));
+    } else if (escolaTce) {
+      partes.push(parte("Instituição de Ensino Diretor", escolaTce.diretor || escolaTce.nome, escolaTce.email));
+    }
     // Sem "Agente": rescisões antigas podem ter gravado a DNA Work nos assinantes; aplicarAssinantes só aceita PAPEIS.
     return aplicarAssinantes(partes, lerAssinantes(doc?.assinantes));
+  }
+
+  /**
+   * Responsável legal e escola tirados do TCE: o TCE ligado a esta contratação (o mais novo) ou, sem ele, o responsável
+   * que o TCE gravou nos documentos do candidato. Tabela que não existe ou TCE sem esses campos: nada.
+   */
+  private async partesDoTce(id: number): Promise<{
+    responsavel: { nome: string; email: string } | null;
+    escola: { nome: string; diretor: string; email: string } | null;
+  }> {
+    const texto = (valor: unknown) => (typeof valor === "string" ? valor.replace(/\s+/g, " ").trim() : "");
+    const tce = await one<{ campos: Record<string, unknown> | null }>(this.db, `
+      SELECT t.payload->'campos' AS campos
+      FROM dna_work.termo_estagio te
+      JOIN public.tces t ON t.id = te.id::text
+      WHERE te.id_contratacao = $1 AND te.status <> 'cancelado'
+      ORDER BY te.criado_em DESC
+      LIMIT 1
+    `, [id]).catch(() => null);
+    const campos = tce?.campos ?? {};
+    let responsavel = texto(campos.nome_responsavel)
+      ? { nome: texto(campos.nome_responsavel), email: limparEmail(texto(campos.email_responsavel)) }
+      : null;
+    if (!responsavel) {
+      const doc = await one<{ dados: Record<string, unknown> | null }>(this.db, `
+        SELECT d.dados
+        FROM public.candidato_documentos d
+        JOIN dna_work.conratacaovaga cv ON cv.id_candidato = d.id_candidato
+        WHERE cv.id_contratacao = $1 AND d.tipo = 'responsavel'
+        LIMIT 1
+      `, [id]).catch(() => null);
+      const dados = doc?.dados ?? {};
+      if (texto(dados.nome)) responsavel = { nome: texto(dados.nome), email: limparEmail(texto(dados.email)) };
+    }
+    const escola = texto(campos.nome_escola) || texto(campos.escola_email)
+      ? { nome: texto(campos.nome_escola) || "Instituição de ensino", diretor: texto(campos.escola_representante), email: limparEmail(texto(campos.escola_email)) }
+      : null;
+    return { responsavel, escola };
   }
 
   private async instituicao(id: string | null | undefined, nomeCadastro: string | null | undefined) {
@@ -758,7 +805,8 @@ export class ContratacaoService {
       LEFT JOIN dna_work.modalidade_vaga m ON m.id = v.tipo_vaga
       WHERE cv.id_contratacao = $1
     `, [id]);
-    const escola = await this.instituicao(row?.escola_id, row?.nome_escola);
+    const doTce = await this.partesDoTce(id);
+    const escola = await this.instituicao(row?.escola_id, row?.nome_escola) ?? doTce.escola;
     const bolsa = moneyToNumber(row?.salario ?? null);
     const troca = new Map(lerAssinantes(doc.assinantes).map((item) => [item.papel, item.nome]));
     return {
@@ -770,8 +818,9 @@ export class ContratacaoService {
       empresa: row?.empresa_nome || "—",
       cnpj: row?.cnpj || "—",
       responsavelEmpresa: troca.get("Empresa") || row?.responsavel || "—",
+      responsavelLegal: troca.get("Responsável legal") || doTce.responsavel?.nome || "",
       instituicao: escola?.nome || "—",
-      diretor: troca.get("Instituição de Ensino Diretor") || escola?.diretor || "—",
+      diretor: troca.get("Instituição de Ensino Diretor") || escola?.diretor || doTce.escola?.diretor || "—",
       cargo: row?.cargo || "—",
       modalidade: row?.modalidade || "—",
       cargaHoraria: row?.carga_horaria || "—",

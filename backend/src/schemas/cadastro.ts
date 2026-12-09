@@ -69,6 +69,8 @@ const vagaCampos = z.object({
   /** Dias por escala e dias de folga; os outros são fixos. */
   escala: z.array(z.enum(DIAS_ESCALA)).max(7).optional(),
   folga: z.array(z.enum(DIAS_ESCALA)).max(7).optional(),
+  /** Texto do horário escrito à mão. Vazio: o sistema monta pelos dias. */
+  texto_horario: z.string().trim().max(255, "O texto do horário pode ter até 255 letras.").optional(),
   sexo: z.enum(["M", "F", "I"]),
   idade: z.coerce.number().int().min(14).max(80),
   idade_ate: z.preprocess(

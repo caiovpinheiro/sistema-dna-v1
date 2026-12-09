@@ -515,6 +515,8 @@ type FormularioVaga = {
   domingo_entrada: string;
   domingo_saida: string;
   beneficios: string;
+  /** Texto do horário escrito à mão; vazio = o texto montado pelos dias (textoPrevisto). */
+  texto_horario?: string;
 };
 type Modelo = {
   vagaId: string;
@@ -527,7 +529,7 @@ const vagaVazia: FormularioVaga & { empresa_id: string; quantidade: string; acei
   sexo: "I", idade: "", idade_ate: "", atividades: "", quantidade: "1",
   segunda_entrada: "", segunda_saida: "", terca_entrada: "", terca_saida: "", quarta_entrada: "", quarta_saida: "",
   quinta_entrada: "", quinta_saida: "", sexta_entrada: "", sexta_saida: "", sab_entrada: "", sab_saida: "",
-  domingo_entrada: "", domingo_saida: "", beneficios: "",
+  domingo_entrada: "", domingo_saida: "", beneficios: "", texto_horario: "",
 };
 const diasHorario: Array<{ nome: string; entrada: keyof FormularioVaga; saida: keyof FormularioVaga }> = [
   { nome: "Segunda", entrada: "segunda_entrada", saida: "segunda_saida" },
@@ -969,7 +971,28 @@ function AbaVaga({ empresaInicial, modeloInicial, modo = "vaga" }: { empresaInic
               );
             })}
           </div>
-          {textoPrevisto(form, modos) ? <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">Texto do horário: <span className="font-semibold text-navy-900">{textoPrevisto(form, modos)}</span></p> : null}
+          <Field label="Texto do horário">
+            <Textarea
+              className="min-h-16"
+              maxLength={255}
+              placeholder="Preencha entrada e saída para o texto aparecer aqui"
+              value={form.texto_horario || textoPrevisto(form, modos)}
+              onChange={(event) => {
+                const texto = event.target.value;
+                setForm((atual) => ({ ...atual, texto_horario: texto.trim() === textoPrevisto(atual, modos) ? "" : texto }));
+              }}
+            />
+          </Field>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
+            {form.texto_horario ? (
+              <>
+                <span>Texto escrito à mão: não muda sozinho quando você altera os dias.</span>
+                <button type="button" className="acao acao-cyan" onClick={() => setForm((atual) => ({ ...atual, texto_horario: "" }))}>Voltar ao texto automático</button>
+              </>
+            ) : (
+              <span>Montado pelos dias acima. Pode editar: o que você escrever é o texto que vai na vaga.</span>
+            )}
+          </div>
         </div>
       </Bloco>
       <Bloco numero={numero("perfil")} titulo="Perfil do candidato" texto="Sexo aceito, faixa de idade e, no estágio, se aceita ensino médio.">

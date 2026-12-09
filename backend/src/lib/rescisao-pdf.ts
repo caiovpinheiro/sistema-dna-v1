@@ -9,6 +9,8 @@ export type RescisaoPdfDados = {
   empresa: string;
   cnpj: string;
   responsavelEmpresa: string;
+  /** Responsável legal do estagiário (menor de idade); vazio = não sai no documento. */
+  responsavelLegal?: string;
   instituicao: string;
   diretor: string;
   cargo: string;
@@ -144,6 +146,7 @@ export async function buildRescisaoPdf(dados: RescisaoPdfDados): Promise<Buffer>
     ["Cargo", dados.cargo],
     ["Modalidade", dados.modalidade],
     ["Carga horária", dados.cargaHoraria],
+    ...(dados.responsavelLegal ? [["Responsável legal", dados.responsavelLegal] as [string, string]] : []),
   ], 2);
 
   faixa("Vínculo e rescisão");
@@ -166,6 +169,7 @@ export async function buildRescisaoPdf(dados: RescisaoPdfDados): Promise<Buffer>
 
   const caixas: Array<[string, string]> = [
     ["Candidato", dados.candidato],
+    ...(dados.responsavelLegal ? [["Responsável legal", dados.responsavelLegal] as [string, string]] : []),
     ["Empresa", dados.responsavelEmpresa || dados.empresa],
     ["Instituição de ensino", dados.diretor || dados.instituicao],
   ];
