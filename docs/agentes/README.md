@@ -53,6 +53,7 @@ O script `scripts/conferir-agentes.mjs` lê esta tabela. Mantenha o formato: uma
 | ContasReceberPage.tsx | [financeiro](financeiro/agente.md) |
 | ReguaCobrancaPage.tsx | [financeiro](financeiro/agente.md) |
 | ContestacoesPage.tsx | [financeiro](financeiro/agente.md) |
+| InstituicaoDetailPage.tsx | [instituicoes](instituicoes/agente.md) |
 | DisparadorCrmPage.tsx | [disparador](disparador/agente.md) |
 | NovasAbasPage.tsx | [vagas](vagas/agente.md), [documentos-pendentes](documentos-pendentes/agente.md), [instituicoes](instituicoes/agente.md) |
 

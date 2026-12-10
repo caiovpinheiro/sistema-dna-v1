@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Loader2, Pencil, Plus, Save, Search, Trash2 } from "lucide-react";
+import { ExternalLink, Loader2, Pencil, Plus, Save, Search, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useConfirmacao } from "@/components/confirmacao";
@@ -9,6 +9,7 @@ import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton, Textarea } 
 import { api } from "@/lib/api";
 import { dateBr, formatCnpj, money, textoPlano } from "@/lib/format";
 import { BuscaInteligente } from "@/components/busca-inteligente";
+import { DADOS_INICIAIS, FormularioInstituicao, ROTULO_CAMPO, type DadosInstituicao } from "@/components/instituicao-formulario";
 import { sugerirCandidatosComPendencia, sugerirInstituicoes } from "@/lib/sugestoes";
 
 /** Moldura das telas antigas que ainda não têm ação no cabeçalho (só o formulário estático de modelo). */
@@ -552,9 +553,24 @@ export function CadastrarModeloPage() {
   );
 }
 
-type Instituicao = { conveniada: string | null; data_inicio: string | null; data_termino: string | null; tipo_encino: string | null; parece: string | null; cnpj: string | null; razao_social: string | null; nome_fantasia: string | null; bairro: string | null; cidade: string | null; uf: string | null };
+type Instituicao = { id: string | null; conveniada: string | null; data_inicio: string | null; data_termino: string | null; tipo_encino: string | null; parece: string | null; cnpj: string | null; razao_social: string | null; nome_fantasia: string | null; bairro: string | null; cidade: string | null; uf: string | null };
 
 /** Convênio em selo e o período embaixo: término vazio com convênio ativo é "indeterminado". */
+/** Nome da instituição que abre a ficha (quando a linha tem id). */
+function NomeInstituicao({ item, className }: { item: Instituicao; className: string }) {
+  const fantasia = textoPlano(item.nome_fantasia);
+  const razao = textoPlano(item.razao_social);
+  const nome = fantasia || razao || "—";
+  return (
+    <>
+      {item.id ? (
+        <Link to={`/instituicoes/${encodeURIComponent(item.id)}`} className={`${className} text-navy-900 hover:text-cyan-700 hover:underline`} title="Abrir e editar a instituição">{nome}</Link>
+      ) : <p className={`${className} text-navy-900`}>{nome}</p>}
+      {fantasia && razao && razao !== fantasia ? <p className={`${className.includes("truncate") ? "truncate " : ""}text-xs text-slate-500`}>{razao}</p> : null}
+    </>
+  );
+}
+
 function Convenio({ item }: { item: Instituicao }) {
   const ativo = item.conveniada === "1";
   const termino = ativo && !item.data_termino ? "prazo indeterminado" : `até ${dateBr(item.data_termino)}`;
@@ -652,13 +668,10 @@ export function ConsultarInstituicoesPage() {
               </thead>
               <tbody>
                 {linhas.map((item, indice) => {
-                  const fantasia = textoPlano(item.nome_fantasia);
-                  const razao = textoPlano(item.razao_social);
                   return (
-                    <tr key={`${item.cnpj ?? ""}-${indice}`}>
+                    <tr key={item.id ?? `${item.cnpj ?? ""}-${indice}`}>
                       <td className="max-w-80">
-                        <p className="truncate font-semibold text-navy-900">{fantasia || razao || "—"}</p>
-                        {fantasia && razao && razao !== fantasia ? <p className="truncate text-xs text-slate-500">{razao}</p> : null}
+                        <NomeInstituicao item={item} className="block truncate font-semibold" />
                       </td>
                       <td className="whitespace-nowrap tabular-nums text-slate-600">{formatCnpj(item.cnpj)}</td>
                       <td className="whitespace-nowrap text-slate-700">{item.tipo_encino || "—"}</td>
@@ -676,13 +689,10 @@ export function ConsultarInstituicoesPage() {
           </div>
           <ul className="lg:hidden">
             {linhas.map((item, indice) => {
-              const fantasia = textoPlano(item.nome_fantasia);
-              const razao = textoPlano(item.razao_social);
               return (
-                <li key={`${item.cnpj ?? ""}-${indice}`} className="grid gap-2 border-t border-slate-100 px-4 py-3 first:border-t-0">
+                <li key={item.id ?? `${item.cnpj ?? ""}-${indice}`} className="grid gap-2 border-t border-slate-100 px-4 py-3 first:border-t-0">
                   <div className="min-w-0">
-                    <p className="font-semibold text-navy-900">{fantasia || razao || "—"}</p>
-                    {fantasia && razao && razao !== fantasia ? <p className="text-xs text-slate-500">{razao}</p> : null}
+                    <NomeInstituicao item={item} className="block font-semibold" />
                   </div>
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
                     <div><dt className="text-xs text-slate-500">CNPJ / INEP</dt><dd className="tabular-nums text-slate-700">{formatCnpj(item.cnpj)}</dd></div>
@@ -706,180 +716,44 @@ export function ConsultarInstituicoesPage() {
   );
 }
 
-/** Formulário visual: o botão Salvar ainda não grava nada (não há rota de cadastro no backend). */
-type NovaInstituicao = Record<string, string>;
-
+/** Cadastro: grava em dna_work.instituicao e, se conveniada, o convênio em instituicao_convenio. */
 export function CadastrarInstituicaoPage() {
-  const [dados, setDados] = useState<NovaInstituicao>({ tipo_ensino: "Ensino Médio", tipo_instituicao: "" });
   const [versao, setVersao] = useState(0);
+  const [enviado, setEnviado] = useState<DadosInstituicao>({});
+  const queryClient = useQueryClient();
   const salvar = useMutation({
-    mutationFn: () => api<{ id: string | null; ignorados: string[] }>("/api/v1/instituicoes/nova", { method: "POST", body: JSON.stringify(dados) }),
+    mutationFn: (dados: DadosInstituicao) => api<{ id: string | null; ignorados: string[] }>("/api/v1/instituicoes/nova", { method: "POST", body: JSON.stringify(dados) }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["instituicoes"] }),
   });
-  const campo = (chave: string) => ({
-    value: dados[chave] ?? "",
-    onChange: (event: { target: { value: string } }) => setDados((atual) => ({ ...atual, [chave]: event.target.value })),
-  });
-  const podeSalvar = (dados.razao_social ?? "").trim().length >= 3 && !salvar.isPending;
   if (salvar.isSuccess) {
-    const ignorados = salvar.data.data.ignorados;
+    const { id, ignorados } = salvar.data.data;
+    const conveniada = enviado.conveniada === "Sim" && !ignorados.includes("conveniada");
     return (
       <div className="grid gap-5">
-        <CabecalhoPagina titulo="Instituição cadastrada" descricao={`${dados.nome_fantasia || dados.razao_social} já aparece na consulta de instituições e na busca de escola do TCE.`} />
+        <CabecalhoPagina titulo="Instituição cadastrada" descricao={`${enviado.nome_fantasia || enviado.razao_social} já aparece na consulta de instituições (${conveniada ? "conveniada" : "sem convênio"}) e na busca de escola do TCE.`} />
         {ignorados.length ? (
           <Alerta tom="aviso">Estes campos não têm coluna no cadastro de instituições do banco e não foram gravados: {ignorados.map((chave) => ROTULO_CAMPO[chave] ?? chave).join(", ")}.</Alerta>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          <Link to="/instituicoes"><Button>Ver instituições</Button></Link>
-          <Button type="button" variant="secondary" onClick={() => { salvar.reset(); setDados({ tipo_ensino: "Ensino Médio", tipo_instituicao: "" }); setVersao((atual) => atual + 1); }}>Cadastrar outra</Button>
+          {id ? <Link to={`/instituicoes/${encodeURIComponent(id)}`}><Button>Abrir instituição</Button></Link> : null}
+          <Link to="/instituicoes"><Button variant="secondary">Ver instituições</Button></Link>
+          <Button type="button" variant="secondary" onClick={() => { salvar.reset(); setVersao((atual) => atual + 1); }}>Cadastrar outra</Button>
         </div>
       </div>
     );
   }
-  const obrigatorioOk = (dados.razao_social ?? "").trim().length >= 3;
-  const blocos = [
-    { id: "inst-dados", titulo: "Instituição", feitos: ["razao_social", "nome_fantasia", "cnpj_inep", "tipo_instituicao"].filter((chave) => (dados[chave] ?? "").trim()).length, total: 4 },
-    { id: "inst-direcao", titulo: "Direção e representante", feitos: ["diretor", "representante_legal", "representante_email"].filter((chave) => (dados[chave] ?? "").trim()).length, total: 3 },
-    { id: "inst-contato", titulo: "Contato", feitos: ["telefone", "email"].filter((chave) => (dados[chave] ?? "").trim()).length, total: 2 },
-    { id: "inst-endereco", titulo: "Endereço", feitos: ["cep", "logradouro", "numero", "cidade", "uf"].filter((chave) => (dados[chave] ?? "").trim()).length, total: 5 },
-  ];
-  const texto = (rotulo: string, chave: string, span: string, extra: Record<string, unknown> = {}) => (
-    <div className={span}>
-      <Field label={rotulo}><Input aria-label={rotulo} {...campo(chave)} {...extra} /></Field>
-    </div>
-  );
   return (
-    <form key={versao} className="grid gap-5" onSubmit={(event) => { event.preventDefault(); if (podeSalvar) salvar.mutate(); }}>
-      <CabecalhoPagina
-        titulo="Nova instituição de ensino"
-        descricao="Escola ou faculdade dos estagiários: ela passa a aparecer na consulta de instituições e na busca de escola do TCE."
-        acoes={<Link to="/instituicoes"><Button type="button" variant="secondary">Ver instituições</Button></Link>}
-      />
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
-        <div className="grid min-w-0 gap-4">
-          <BlocoNumerado id="inst-dados" numero={1} titulo="Instituição" texto="Nomes e documentos como aparecem no convênio.">
-            <Grade12>
-              {texto("Razão social (obrigatória)", "razao_social", "sm:col-span-7")}
-              {texto("Nome fantasia", "nome_fantasia", "sm:col-span-5")}
-              <div className="sm:col-span-4">
-                <Field label="Tipo de ensino">
-                  <Select aria-label="Tipo de ensino" {...campo("tipo_ensino")}>
-                    <option value="Ensino Médio">Ensino médio</option>
-                    <option value="Ensino Superior">Ensino superior</option>
-                    <option value="Ensino Supletivo">Ensino supletivo</option>
-                    <option value="Ensino Técnico">Ensino técnico</option>
-                  </Select>
-                </Field>
-              </div>
-              <div className="sm:col-span-3">
-                <Field label="Tipo de instituição">
-                  <Select aria-label="Tipo de instituição" {...campo("tipo_instituicao")}>
-                    <option value="">Selecione</option>
-                    <option value="Particular">Particular</option>
-                    <option value="Pública">Pública</option>
-                  </Select>
-                </Field>
-              </div>
-              {texto("CNPJ ou INEP", "cnpj_inep", "sm:col-span-5", { placeholder: "00.000.000/0000-00 ou código INEP" })}
-              {texto("Mantenedora", "mantenedora", "sm:col-span-8")}
-              {texto("IE / IM", "ie_im", "sm:col-span-4")}
-            </Grade12>
-          </BlocoNumerado>
-
-          <BlocoNumerado id="inst-direcao" numero={2} titulo="Direção e representante legal" texto="Quem dirige a escola e quem assina os termos de estágio.">
-            <Subtitulo12>Diretor</Subtitulo12>
-            <Grade12>
-              {texto("Nome do diretor", "diretor", "sm:col-span-6")}
-              {texto("E-mail do diretor", "diretor_email", "sm:col-span-6", { type: "email", placeholder: "diretor@escola.edu.br" })}
-              {texto("CPF do diretor", "diretor_cpf", "sm:col-span-4", { placeholder: "000.000.000-00", inputMode: "numeric" })}
-              {texto("RG do diretor", "diretor_rg", "sm:col-span-4")}
-            </Grade12>
-            <Subtitulo12>Representante legal (assina o TCE)</Subtitulo12>
-            <Grade12>
-              {texto("Nome do representante", "representante_legal", "sm:col-span-6")}
-              {texto("Cargo", "representante_cargo", "sm:col-span-6", { placeholder: "Ex.: Diretora, Coordenador de estágio" })}
-              {texto("CPF do representante", "representante_cpf", "sm:col-span-4", { placeholder: "000.000.000-00", inputMode: "numeric" })}
-              {texto("E-mail do representante", "representante_email", "sm:col-span-8", { type: "email", placeholder: "Recebe o TCE para assinar" })}
-            </Grade12>
-          </BlocoNumerado>
-
-          <BlocoNumerado id="inst-contato" numero={3} titulo="Contato" texto="Telefones e e-mail da secretaria.">
-            <Grade12>
-              {texto("Telefone", "telefone", "sm:col-span-3", { placeholder: "(11) 0000-0000", inputMode: "tel" })}
-              {texto("Outro telefone", "telefone2", "sm:col-span-3", { placeholder: "(11) 90000-0000", inputMode: "tel" })}
-              {texto("E-mail da secretaria", "email", "sm:col-span-6", { type: "email", placeholder: "secretaria@escola.edu.br" })}
-            </Grade12>
-          </BlocoNumerado>
-
-          <BlocoNumerado id="inst-endereco" numero={4} titulo="Endereço" texto="Da unidade onde o estagiário estuda.">
-            <Grade12>
-              {texto("CEP", "cep", "sm:col-span-3", { placeholder: "00000-000", inputMode: "numeric" })}
-              {texto("Rua", "logradouro", "sm:col-span-7")}
-              {texto("Número", "numero", "sm:col-span-2")}
-              {texto("Complemento", "complemento", "sm:col-span-4")}
-              {texto("Bairro", "bairro", "sm:col-span-4")}
-              {texto("Cidade", "cidade", "sm:col-span-3")}
-              {texto("UF", "uf", "sm:col-span-1", { placeholder: "SP", maxLength: 2, className: "uppercase" })}
-              {texto("Latitude (se souber)", "latitude", "sm:col-span-3", { placeholder: "-23.5505" })}
-              {texto("Longitude (se souber)", "longitude", "sm:col-span-3", { placeholder: "-46.6333" })}
-            </Grade12>
-          </BlocoNumerado>
-        </div>
-
-        <aside className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm xl:sticky xl:top-0">
-          <div>
-            <p className="text-[15px] font-bold text-navy-900">Salvar instituição</p>
-            <p className="text-sm text-slate-500">Campos principais preenchidos em cada bloco. Clique para ir até ele.</p>
-          </div>
-          <ol className="grid gap-1">
-            {blocos.map((bloco) => (
-              <li key={bloco.id}>
-                <a href={`#${bloco.id}`} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
-                  <span className={bloco.feitos === bloco.total ? "grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-500 text-white" : "grid h-5 w-5 shrink-0 place-items-center rounded-full bg-slate-100"}>
-                    {bloco.feitos === bloco.total ? <Check size={12} /> : null}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-slate-700">{bloco.titulo}</span>
-                  <span className="tabular-nums text-xs text-slate-500">{bloco.feitos}/{bloco.total}</span>
-                </a>
-              </li>
-            ))}
-          </ol>
-          {!obrigatorioOk ? <Alerta tom="aviso">Preencha a razão social (bloco 1) para liberar o botão.</Alerta> : null}
-          {salvar.isError ? <Alerta>{salvar.error.message}</Alerta> : null}
-          <Button type="submit" className="h-11 w-full" disabled={!podeSalvar}><Save size={16} /> {salvar.isPending ? "Salvando…" : "Salvar instituição"}</Button>
-          <p className="text-xs text-slate-500">Grava no sistema novo. CNPJ ou INEP repetido é recusado.</p>
-        </aside>
-      </div>
-    </form>
+    <FormularioInstituicao
+      key={versao}
+      inicial={DADOS_INICIAIS}
+      titulo="Nova instituição de ensino"
+      descricao="Escola ou faculdade dos estagiários: ela passa a aparecer na consulta de instituições e na busca de escola do TCE."
+      acoes={<Link to="/instituicoes"><Button type="button" variant="secondary">Ver instituições</Button></Link>}
+      textoBotao="Salvar instituição"
+      textoRodape="Grava no sistema novo. CNPJ ou INEP repetido é recusado."
+      salvando={salvar.isPending}
+      erro={salvar.isError ? salvar.error.message : null}
+      onSalvar={(dados) => { setEnviado(dados); salvar.mutate(dados); }}
+    />
   );
 }
-
-function BlocoNumerado({ id, numero, titulo, texto, children }: { id: string; numero: number; titulo: string; texto: string; children: ReactNode }) {
-  return (
-    <section id={id} className="grid scroll-mt-4 gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:p-5">
-      <header className="flex items-start gap-3">
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-cyan-700 text-sm font-bold text-white">{numero}</span>
-        <div>
-          <h2 className="text-base font-bold text-navy-900">{titulo}</h2>
-          <p className="text-sm text-slate-500">{texto}</p>
-        </div>
-      </header>
-      {children}
-    </section>
-  );
-}
-
-function Grade12({ children }: { children: ReactNode }) {
-  return <div className="grid gap-3 sm:grid-cols-12">{children}</div>;
-}
-
-function Subtitulo12({ children }: { children: ReactNode }) {
-  return <p className="-mb-1 border-b border-slate-200 pb-1.5 text-sm font-semibold text-slate-700">{children}</p>;
-}
-
-const ROTULO_CAMPO: Record<string, string> = {
-  tipo_ensino: "Tipo de ensino", tipo_instituicao: "Tipo de instituição", cnpj_inep: "CNPJ / INEP", ie_im: "IE / IM", mantenedora: "Mantenedora",
-  razao_social: "Razão social", nome_fantasia: "Nome fantasia", diretor: "Diretor", diretor_email: "E-mail do diretor", diretor_cpf: "CPF do diretor",
-  diretor_rg: "RG do diretor", representante_legal: "Representante legal", representante_cpf: "CPF do representante", representante_cargo: "Cargo do representante",
-  representante_email: "E-mail do representante", telefone: "Telefone", telefone2: "Segundo telefone", email: "E-mail", cep: "CEP", logradouro: "Rua",
-  numero: "Número", complemento: "Complemento", bairro: "Bairro", cidade: "Cidade", uf: "UF", latitude: "Latitude", longitude: "Longitude",
-};

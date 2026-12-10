@@ -1133,11 +1133,11 @@ export class LegadoService {
     `;
     const total = await one<{ total: number }>(this.db, `SELECT count(*)::int AS total ${joins} ${where}`, params);
     const rows = await many<{
-      conveniada: string | null; data_inicio: string | null; data_termino: string | null; tipo_encino: string | null;
+      id: string | null; conveniada: string | null; data_inicio: string | null; data_termino: string | null; tipo_encino: string | null;
       parece: string | null; cnpj: string | null; razao_social: string | null; nome_fantasia: string | null;
       bairro: string | null; cidade: string | null; uf: string | null;
     }>(this.db, `
-      SELECT c.convenio::text AS conveniada, c.data_inicio, c.data_termino, i.tipo_encino, i.parece::text AS parece,
+      SELECT i.id_instiduicao::text AS id, c.convenio::text AS conveniada, c.data_inicio, c.data_termino, i.tipo_encino, i.parece::text AS parece,
              i.cnpj, i.razao_social, i.nome_fantasia, i.bairro, i.cidade, i.uf
       ${joins}
       ${where}

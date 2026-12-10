@@ -16,6 +16,7 @@ import { DisparadorCrmPage } from "@/pages/DisparadorCrmPage";
 import { DossiePage } from "@/pages/DossiePage";
 import { EmailsPage } from "@/pages/EmailsPage";
 import { EmpresaDetailPage } from "@/pages/EmpresaDetailPage";
+import { InstituicaoDetailPage } from "@/pages/InstituicaoDetailPage";
 import { EmpresaFormPage } from "@/pages/EmpresaFormPage";
 import { EmpresasPage } from "@/pages/EmpresasPage";
 import { GruposEmpresasPage, ModeloFormPage } from "@/pages/GruposEmpresasPage";
@@ -118,6 +119,7 @@ export function App() {
             <Route path="/metricas" element={<MetricasPage />} />
             <Route path="/instituicoes" element={<ConsultarInstituicoesPage />} />
             <Route path="/instituicoes/nova" element={<CadastrarInstituicaoPage />} />
+            <Route path="/instituicoes/:id" element={<InstituicaoDetailPage />} />
           </Route>
         </Routes>
       </BrowserRouter>
