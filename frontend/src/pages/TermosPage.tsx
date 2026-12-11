@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useConfirmacao } from "@/components/confirmacao";
 import { GeradorTce } from "@/components/gerador-tce";
+import { TermosAntigos } from "@/components/termos-antigos";
 import { Alerta, CabecalhoPagina, FiltroChips } from "@/components/pagina";
 import { Badge, Button, Card, Empty, Skeleton, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
@@ -90,6 +91,7 @@ const FILTROS_STATUS: Array<{ id: string; rotulo: string }> = [
   { id: "assinado", rotulo: "Assinado" },
   { id: "recusado", rotulo: "Recusado" },
   { id: "cancelado", rotulo: "Cancelado" },
+  { id: "antigo", rotulo: "Sistema antigo" },
 ];
 
 function dataDoTermo(valor: string) {
@@ -103,7 +105,9 @@ export function TermosPage() {
   const client = useQueryClient();
   const [confirmar, modalConfirmacao] = useConfirmacao();
   const status = params.get("status") ?? "";
+  const antigo = status === "antigo";
   const query = useQuery({
+    enabled: !antigo,
     queryKey: ["termos", status],
     queryFn: () => api<Termo[]>(`/api/v1/termos${status ? `?status=${status}` : ""}`),
   });
@@ -133,7 +137,7 @@ export function TermosPage() {
     if (!(await confirmar({ titulo: "Excluir o TCE?", mensagem: `Excluir o TCE de ${nome}?`, confirmar: "Excluir", perigo: true }))) return;
     excluir.mutate(row.id);
   }
-  const statusOpcoes = FILTROS_STATUS.map((item) => ({ ...item, contagem: item.id === status && !query.isLoading && !query.isError ? rows.length : undefined }));
+  const statusOpcoes = FILTROS_STATUS.map((item) => ({ ...item, contagem: item.id === status && !antigo && !query.isLoading && !query.isError ? rows.length : undefined }));
   return (
     <div className="grid gap-5">
       {modalConfirmacao}
@@ -144,14 +148,14 @@ export function TermosPage() {
       />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <FiltroChips rotulo="Situação do termo" opcoes={statusOpcoes} valor={status} onChange={(valor) => setParams(valor ? { status: valor } : {})} />
-        <p className="text-sm text-slate-500" aria-live="polite">
+        {antigo ? null : <p className="text-sm text-slate-500" aria-live="polite">
           {query.isLoading ? "Carregando…" : query.isError ? null : (
             <><span className="font-bold tabular-nums text-navy-900">{rows.length.toLocaleString("pt-BR")}</span> {rows.length === 1 ? "termo" : "termos"}{rows.length >= 200 ? " (os 200 mais recentes)" : ""}</>
           )}
-        </p>
+        </p>}
       </div>
       {erro ? <Alerta>{erro}</Alerta> : null}
-      {query.isLoading ? <Skeleton className="h-64" /> : query.isError ? (
+      {antigo ? <TermosAntigos /> : query.isLoading ? <Skeleton className="h-64" /> : query.isError ? (
         <Alerta>Não foi possível carregar os termos. Atualize a página; se continuar, avise o suporte.</Alerta>
       ) : rows.length === 0 ? (
         status ? (

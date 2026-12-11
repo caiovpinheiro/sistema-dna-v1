@@ -458,6 +458,22 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
   api.get("/api/v1/termos", {
     schema: { tags: ["termos"], querystring: z.object({ status: z.enum(["gerado", "enviado", "assinado", "recusado", "cancelado"]).optional() }) },
   }, async (request) => ok(await services.termos.list(request.query.status)));
+  api.get("/api/v1/termos/antigos", {
+    schema: {
+      tags: ["termos"],
+      querystring: z.object({
+        q: z.string().trim().max(120).optional(),
+        page: z.coerce.number().int().min(1).optional(),
+        pageSize: z.coerce.number().int().min(1).max(100).optional(),
+      }),
+    },
+  }, async (request) => {
+    const result = await services.termos.termosAntigos(request.query);
+    return ok(result.rows, { total: result.total, page: result.page, pageSize: result.pageSize });
+  });
+  api.get("/api/v1/termos/antigos/:id", {
+    schema: { tags: ["termos"], params: z.object({ id: z.string().trim().regex(/^\d{1,18}$/) }) },
+  }, async (request) => ok(await services.termos.termoAntigo(request.params.id)));
   api.get("/api/v1/termos/rescisao-medio", {
     schema: { tags: ["termos"], querystring: z.object({ q: z.string().max(120).optional() }) },
   }, async (request) => ok(await services.termos.estagiariosMedio(request.query.q ?? "")));

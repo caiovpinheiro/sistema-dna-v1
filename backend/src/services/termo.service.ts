@@ -4,7 +4,7 @@ import { AppError } from "../lib/errors.js";
 import { type ZapDoc, type ZapSignerResult } from "../lib/zapsign.js";
 import { legacyToIso } from "../lib/dates.js";
 import { one, many } from "../repositories/sql.js";
-import { condicaoPorPalavras, palavrasDaBusca } from "../lib/busca-texto.js";
+import { condicaoPorPalavras, palavrasDaBusca, textoSemAcentoSql } from "../lib/busca-texto.js";
 import { cnpjParaDocumento } from "../lib/cobranca-pela-matriz.js";
 
 export type Signatario = { nome: string; email: string; status: string; url: string | null };
@@ -63,6 +63,12 @@ export function papeisDosSignatarios(signatarios: Signatario[], emails: EmailsDa
     return papel;
   });
 }
+
+export type TermoAntigoRow = {
+  id: string; nome: string; id_candidato: string | null; candidato_nome: string | null; candidato_cpf: string | null;
+  id_empresa: string | null; empresa_nome: string | null; vaga: string | null; data: string | null;
+  assinatura: string; status: string; id_contratacao: number | null;
+};
 
 export class TermoService {
   constructor(private readonly db: Pool, private readonly config: AppConfig) {}
@@ -124,6 +130,84 @@ export class TermoService {
       id_empresa: extra?.id_empresa ?? null,
       escola_busca: (escolaDigitos.length >= 8 ? escolaDigitos : (extra?.nome_escola ?? "").trim()) || null,
     };
+  }
+
+  /**
+   * TCEs do sistema antigo ("sistema azul"): linhas de `contratos_gerados` cujo contrato (nome gravado ou
+   * `contratos_diversos.nome`) é um termo de compromisso de estágio. Só leitura. Busca por estagiário, CPF,
+   * empresa ou CNPJ; o texto fica de fora da lista (abre em `termoAntigo`).
+   */
+  async termosAntigos(query: { q?: string; page?: number; pageSize?: number }) {
+    const tabelas = await one<{ cg: string | null; cd: string | null; tc: string | null; ad: string | null }>(this.db, `
+      SELECT to_regclass('dna_work.contratos_gerados')::text AS cg, to_regclass('dna_work.contratos_diversos')::text AS cd,
+             to_regclass('dna_work.texto_contrato')::text AS tc, to_regclass('dna_work.assinatura_digital')::text AS ad
+    `);
+    const page = Math.max(1, query.page ?? 1);
+    const pageSize = Math.min(100, Math.max(1, query.pageSize ?? 20));
+    if (!tabelas?.cg) return { rows: [] as TermoAntigoRow[], total: 0, page, pageSize };
+    const { from, where } = this.sqlTermosAntigos(Boolean(tabelas.cd), Boolean(tabelas.ad));
+    const params: unknown[] = [palavrasDaBusca(query.q)];
+    const total = await one<{ total: number }>(this.db, `SELECT count(*)::int AS total ${from} ${where}`, params);
+    const rows = await many<TermoAntigoRow>(this.db, `
+      SELECT ${this.colunasTermoAntigo(Boolean(tabelas.cd), Boolean(tabelas.ad))}
+      ${from} ${where}
+      ORDER BY cg.id_contratogerado DESC
+      LIMIT $2 OFFSET $3
+    `, [...params, pageSize, (page - 1) * pageSize]);
+    return { rows, total: total?.total ?? 0, page, pageSize };
+  }
+
+  /** Um TCE do sistema antigo com o texto (HTML de `texto_contrato`). */
+  async termoAntigo(id: string) {
+    const tabelas = await one<{ cg: string | null; cd: string | null; tc: string | null; ad: string | null }>(this.db, `
+      SELECT to_regclass('dna_work.contratos_gerados')::text AS cg, to_regclass('dna_work.contratos_diversos')::text AS cd,
+             to_regclass('dna_work.texto_contrato')::text AS tc, to_regclass('dna_work.assinatura_digital')::text AS ad
+    `);
+    if (!tabelas?.cg) throw new AppError(404, "NAO_ENCONTRADO", "TCE do sistema antigo não encontrado.");
+    const { from, where } = this.sqlTermosAntigos(Boolean(tabelas.cd), Boolean(tabelas.ad));
+    const row = await one<TermoAntigoRow & { texto: string | null }>(this.db, `
+      SELECT ${this.colunasTermoAntigo(Boolean(tabelas.cd), Boolean(tabelas.ad))},
+             ${tabelas.tc ? "(SELECT tc.texto FROM dna_work.texto_contrato tc WHERE tc.id_contratogerado::text = cg.id_contratogerado::text LIMIT 1)" : "NULL::text"} AS texto
+      ${from} ${where} AND cg.id_contratogerado::text = $2
+    `, [[], id]);
+    if (!row) throw new AppError(404, "NAO_ENCONTRADO", "TCE do sistema antigo não encontrado.");
+    return row;
+  }
+
+  private sqlTermosAntigos(temDiversos: boolean, _temAssinatura: boolean) {
+    const nomeContrato = temDiversos ? "coalesce(nullif(btrim(cg.nome_contrato), ''), cd.nome)" : "cg.nome_contrato";
+    const from = `
+      FROM dna_work.contratos_gerados cg
+      ${temDiversos ? "LEFT JOIN dna_work.contratos_diversos cd ON cd.id_contrato::text = cg.id_contrato::text" : ""}
+      LEFT JOIN dna_work.candidato c ON c.id_candidato::text = cg.id_candidato::text
+      LEFT JOIN dna_work.vaga v ON v.id_vaga::text = cg.vaga::text
+      LEFT JOIN dna_work.empresa e ON e.id_empresa::text = coalesce(cg.id_empresa::text, v.id_empresa::text)
+    `;
+    const where = `
+      WHERE ${textoSemAcentoSql(nomeContrato)} LIKE '%compromisso%estagio%'
+        AND ${condicaoPorPalavras(["c.nome", "e.razao_social", "e.nome_fantasia"], "$1", ["c.cpf", "e.cnpj"])}
+    `;
+    return { from, where };
+  }
+
+  private colunasTermoAntigo(temDiversos: boolean, temAssinatura: boolean) {
+    const nomeContrato = temDiversos ? "coalesce(nullif(btrim(cg.nome_contrato), ''), cd.nome)" : "cg.nome_contrato";
+    return `
+      cg.id_contratogerado::text AS id,
+      coalesce(${nomeContrato}, 'Termo de compromisso de estágio') AS nome,
+      cg.id_candidato::text AS id_candidato,
+      c.nome AS candidato_nome,
+      c.cpf AS candidato_cpf,
+      e.id_empresa::text AS id_empresa,
+      coalesce(e.nome_fantasia, e.razao_social) AS empresa_nome,
+      v.cargo AS vaga,
+      cg.data,
+      ${temAssinatura ? "CASE WHEN EXISTS (SELECT 1 FROM dna_work.assinatura_digital ad WHERE ad.id_contratogerado::text = cg.id_contratogerado::text) THEN 'Digital' ELSE 'Manual' END" : "'Manual'"} AS assinatura,
+      CASE cg.status::text WHEN '1' THEN 'Contratado' WHEN '0' THEN 'Demitido' WHEN '3' THEN 'Errado' WHEN '4' THEN 'Cancelado' ELSE coalesce(cg.status::text, '—') END AS status,
+      (SELECT cv.id_contratacao FROM dna_work.conratacaovaga cv
+        WHERE cv.id_candidato::text = cg.id_candidato::text AND cv.id_vaga::text = cg.vaga::text
+        ORDER BY cv.id_contratacao DESC LIMIT 1) AS id_contratacao
+    `;
   }
 
   async get(id: string): Promise<TermoRow> {
