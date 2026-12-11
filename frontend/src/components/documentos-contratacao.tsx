@@ -5,6 +5,7 @@ import { Alerta } from "@/components/pagina";
 import { Badge, Button, Card, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { dateBr, textoPlano } from "@/lib/format";
+import { DocumentoAntigo } from "@/components/documento-antigo";
 
 export type ParteAssinatura = {
   papel: string;
@@ -169,7 +170,7 @@ export function DocumentosContratacao({ id }: { id: string }) {
                   {aberto === item.id && item.origem !== "rescisao" ? (
                     <tr>
                       <td className="bg-slate-50 text-sm text-slate-600" colSpan={7}>
-                        <p className="whitespace-pre-line">{item.texto || item.resumo || "Documento sem texto gravado."}</p>
+                        <DocumentoAntigo texto={item.texto || item.resumo} titulo={item.nome} />
                       </td>
                     </tr>
                   ) : null}

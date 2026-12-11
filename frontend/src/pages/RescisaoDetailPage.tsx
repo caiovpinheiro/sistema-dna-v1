@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { DocumentoAntigo } from "@/components/documento-antigo";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ChevronRight, ExternalLink, Eye, FileX, Pencil, Save, Send } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -518,9 +519,7 @@ export function RescisaoDetailPage() {
                       )}
                     </div>
                     {vendo === chave ? (
-                      <p className="max-h-60 overflow-y-auto whitespace-pre-line rounded border border-slate-200 bg-white p-2 text-xs text-slate-600">
-                        {textoPlano(item.texto) || "Contrato sem texto gravado no sistema."}
-                      </p>
+                      <DocumentoAntigo texto={item.texto} titulo={item.nome} altura="h-80" />
                     ) : null}
                   </li>
                 );
