@@ -564,3 +564,6 @@ ALTER TABLE dna_work.vaga
   ADD COLUMN IF NOT EXISTS modelo_carga_horaria character varying(3),
   ADD COLUMN IF NOT EXISTS cidade character varying;
 
+
+-- Lista dos códigos de vaga já usados (padrão do Notion, ex.: PCN-5306). Uma vaga nova confere aqui e em dna_work.vaga.codigo.
+CREATE TABLE IF NOT EXISTS dna_work.codigo_vaga (codigo character varying);

@@ -296,13 +296,13 @@ export class VagaRepository {
     return this.findById(db, id);
   }
 
-  async insert(db: Db, input: VagaCreate, id: string): Promise<void> {
+  async insert(db: Db, input: VagaCreate, id: string, codigo: string | null = null): Promise<void> {
     await db.query(`
       INSERT INTO dna_work.vaga (
         id_vaga, id_empresa, cargo, tipo_vaga, salario, status, comparador, dataabertura,
         publicar, carga_horaria, obs, quantidade_posicoes, data_adicao,
-        km, atribuicaoes, atribu_contrato, requisitos_desejaveis, destaque, sexo
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now(), $13,$14,$15,$16,$17,$18)
+        km, atribuicaoes, atribu_contrato, requisitos_desejaveis, destaque, sexo, codigo
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now(), $13,$14,$15,$16,$17,$18,$19)
     `, [
       id,
       input.id_empresa,
@@ -322,6 +322,7 @@ export class VagaRepository {
       input.requisitos_desejaveis ?? null,
       input.destaque ?? null,
       input.sexo ?? "I",
+      codigo,
     ]);
   }
 

@@ -6,6 +6,7 @@ import { formatMoneyLegacy, moneyToNumber, parseMoney } from "../lib/money.js";
 import { faixaDaSemana, horarioAlinhado, horarioDe } from "./vagas-abertas-sync.service.js";
 import type { SchemaCapabilities } from "../db/capabilities.js";
 import { codigoParaStatus } from "../lib/vaga-status.js";
+import { novoCodigoVaga } from "../lib/codigo-vaga.js";
 import { EmpresaRepository } from "../repositories/empresa.repository.js";
 import { one } from "../repositories/sql.js";
 import { VagaRepository } from "../repositories/vaga.repository.js";
@@ -66,7 +67,20 @@ export class VagaService {
     await this.assertModalidade(input.tipo_vaga);
     const id = randomUUID();
     const { situacao, ...dados } = input;
-    await this.repo.insert(this.db, situacao ? { ...dados, status: codigoParaStatus(situacao) } : dados, id);
+    // Vaga nova sai com código no padrão do Notion (ABC-1234), sem repetir o de outra vaga.
+    const client = await this.db.connect();
+    try {
+      await client.query("BEGIN");
+      const codigo = await novoCodigoVaga(client);
+      await this.repo.insert(client, situacao ? { ...dados, status: codigoParaStatus(situacao) } : dados, id, codigo);
+      await client.query("INSERT INTO dna_work.codigo_vaga (codigo) VALUES ($1)", [codigo]);
+      await client.query("COMMIT");
+    } catch (erro) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw erro;
+    } finally {
+      client.release();
+    }
     return presentVaga((await this.repo.findById(this.db, id))!);
   }
 

@@ -1,5 +1,5 @@
 import { DIAS_ESCALA, diasDoTexto, textoACombinar, textoDoHorario, type DiaEscala } from "../lib/horario-escala.js";
-import { randomUUID, randomInt } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { AppConfig } from "../config.js";
 import { legacyToday } from "../lib/dates.js";
@@ -11,6 +11,7 @@ import { chaveCargo } from "../lib/cargo.js";
 import { reagruparVagaIds } from "../lib/vaga-id.js";
 import { geocodeEndereco } from "../lib/empresa-endereco.js";
 import { cobrarPela } from "../lib/cobranca-pela-matriz.js";
+import { novoCodigoVaga } from "../lib/codigo-vaga.js";
 import type { EmpresaCadastro, GrupoCreate, ModeloVaga, VagaCadastro } from "../schemas/cadastro.js";
 
 type GrupoRow = { id: string; nome: string; email: string | null; telefone: string | null; criado_em: string };
@@ -676,7 +677,8 @@ export class CadastroService {
     // para juntar com as vagas iguais que a empresa já tinha (empresa ou detalhe diferente, vaga_id diferente).
     const vagaIdDoLote = randomUUID();
     const comparador = await this.novoComparador();
-    const codigo = await this.novoCodigo();
+    // O código é sorteado dentro da transação, para o advisory lock segurar até o commit.
+    let codigo = "";
     const hoje = legacyToday();
     const ids = Array.from({ length: input.quantidade }, () => randomUUID());
     const localPartes = (empresa.local ?? "").split(" - ");
@@ -713,6 +715,7 @@ export class CadastroService {
       const pg = await this.db.connect();
       try {
         await pg.query("BEGIN");
+        codigo = await novoCodigoVaga(pg);
         for (const linha of linhas) {
           await pg.query(
             `INSERT INTO public.vaga (
@@ -865,24 +868,6 @@ export class CadastroService {
       uf: string | null;
       cep: string | null;
     } | undefined;
-  }
-
-  private async novoCodigo() {
-    const letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    for (let tentativa = 0; tentativa < 8; tentativa += 1) {
-      const prefixo = Array.from({ length: 3 }, () => letras[randomInt(letras.length)]).join("");
-      const codigo = `${prefixo}-${String(randomInt(10000)).padStart(4, "0")}`;
-      // Confere as duas listas: há códigos antigos que estão só em dna_work.vaga e não em dna_work.codigo_vaga.
-      const pg = await this.db.query(
-        `SELECT 1 FROM dna_work.codigo_vaga WHERE upper(btrim(codigo)) = upper(btrim($1))
-         UNION ALL
-         SELECT 1 FROM dna_work.vaga WHERE upper(btrim(codigo)) = upper(btrim($1))
-         LIMIT 1`,
-        [codigo],
-      );
-      if (!pg.rows[0]) return codigo;
-    }
-    throw new AppError(503, "CODIGO_INDISPONIVEL", "Não foi possível gerar um código de vaga livre.");
   }
 
   private async novoComparador() {
