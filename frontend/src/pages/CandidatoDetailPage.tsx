@@ -111,6 +111,17 @@ export function CandidatoDetailPage() {
                       <span className="block truncate text-xs text-slate-500">
                         {[textoPlano(item.empresa_fantasia || item.empresa_razao) || null, regimeLabel[item.regime], item.data_inicio ? `desde ${dateBr(item.data_inicio)}` : null].filter(Boolean).join(" · ")}
                       </span>
+                      {/* Ex-contratado: a data em que saiu (data_demicao do vínculo), na linha de baixo e alinhada com o "desde". */}
+                      {item.situacao !== "ativa" && item.data_encerramento ? (
+                        <span className="block truncate text-xs text-slate-500">
+                          {item.data_inicio ? (
+                            <span className="invisible" aria-hidden>
+                              {[textoPlano(item.empresa_fantasia || item.empresa_razao) || null, regimeLabel[item.regime]].filter(Boolean).map((parte) => `${parte} · `).join("")}
+                            </span>
+                          ) : null}
+                          até {dateBr(item.data_encerramento)}
+                        </span>
+                      ) : null}
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
                       <Badge value={item.situacao}>{situacaoLabel[item.situacao] ?? item.situacao}</Badge>
