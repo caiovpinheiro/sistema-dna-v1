@@ -1,6 +1,6 @@
 # Agente — Triagem
 
-> Última revisão: 2026-12-14 (cartão mostra o código da vaga); 2026-12-11 (a busca não copia mais as vagas antes de buscar; public.vaga é gravada na hora); 2026-12-08 (vaga com endereço próprio: a busca mede e mostra o endereço da vaga, não o da empresa)
+> Última revisão: 2026-12-14 (commit "Dossiê: deslocamento calculado na hora pelo Google até a vaga escolhida"); 2026-12-14 (cartão mostra o código da vaga); 2026-12-11 (a busca não copia mais as vagas antes de buscar; public.vaga é gravada na hora); 2026-12-08 (vaga com endereço próprio: a busca mede e mostra o endereço da vaga, não o da empresa)
 
 ## Para que serve
 
@@ -37,6 +37,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - `backend/src/lib/jev/jev.ts`: contrato do JEV (`PERGUNTA_COMPATIBILIDADE`, `montarEstadoJev`, `interpretarRespostaJev`, `criarTransporteJev`).
 - `backend/src/lib/jev/explicacao.ts`: comparação de termos feita pelo DNA Work, que não entra no score.
 - `backend/src/lib/curriculo/arquivo.ts` (`prepararCurriculo`: valida o tipo pelos bytes, limite de 5 MB, DOCX vira texto), `perfil.ts` (schema JSON da Luna, normalização, `perfilSuficiente`, `textoDoCurriculo`) e `cep.ts` (`cepDoCurriculo`: CEP escrito no currículo ou procurado no ViaCEP pelo endereço).
+- `backend/src/lib/dossie/deslocamento.ts`: `calcularDeslocamento` (Google Directions em modo transporte público, com reserva na Routes API), `horaDeEntrada`, `proximoDiaUtil`, `escolherRotas`, `textoDoDeslocamento`. Testes em `backend/test/dossie-deslocamento.test.ts`.
 - `backend/src/lib/dossie/prompts.ts`: `PROMPT_DOSSIE_CLT` e `PROMPT_DOSSIE_ESTAGIO`, copiados do workflow "gerador-dossies" do n8n.
 - `backend/src/lib/empresa-endereco.ts`: `sincronizarEnderecoEmpresas` (leva o endereço da ficha para `public.empresa` e `public.vaga`, com coordenada nova), `enderecoMudou`, `fichaCompleta`, `sincronizarEnderecoDasVagas` (vaga com endereço próprio recebe o CEP e a coordenada desse endereço em `public.vaga`), `vagaSegueEmpresaSql` (condição SQL "a vaga não tem endereço próprio"), `geocodeEndereco` (Google, endereço completo e depois CEP) e `enderecoParaGeocode`. Também usado pelo cadastro de empresa, pela edição da empresa e pelo sync de vagas.
 - `backend/src/lib/triagem-geo.ts`: `distanciaKm` (haversine), `geocodeCepServidor` (Google Geocoding primeiro, AwesomeAPI de reserva, cache de 24 h em memória) e `rotuloDoCep` (ViaCEP).
@@ -76,6 +77,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - **OpenAI (Responses API)**: análise do currículo (Luna) e geração do dossiê. Variáveis `OPENAI_API_KEY`, `OPENAI_API_URL`, `LUNA_MODEL` e `LUNA_TIMEOUT_MS`. As chamadas usam `store: false`.
 - **JEV (TypeSafe)**: `POST {JEV_API_URL}/v1/systemone`. Variáveis `JEV_API_URL`, `JEV_API_KEY`, `JEV_MODEL`, `JEV_TIMEOUT_MS`, `JEV_CONCORRENCIA` (paralelismo) e `JEV_LOTE` (vagas por lote na tela, padrão 10).
 - **CRM DNA**: `GET /api/deals?search=<telefone>&perPage=10`, `GET /api/deals/:id` (inclui `dealPanelFields`) e `POST /api/deals/:id/notes`. Variáveis `CRM_DNA_API_URL`/`CRM_BASE_URL` e `CRM_DNA_API_TOKEN`/`CRM_API_KEY` (lidas em `origem/crm-dna.ts`).
+- **Google Directions / Routes API** (dossiê): rota de transporte público com a mesma `GOOGLE_MAPS_API_KEY`. Tenta `maps/api/directions/json?mode=transit`; se a chave não tiver a Directions API liberada (`REQUEST_DENIED`), usa `routes.googleapis.com/directions/v2:computeRoutes` com `travelMode: TRANSIT`. Uma das duas APIs precisa estar ativa no projeto do Google.
 - **Geocodificação**: só no servidor. Google Geocoding primeiro (`GOOGLE_MAPS_API_KEY`, o resultado tem que ser do próprio CEP) e AwesomeAPI de reserva. A BrasilAPI não é usada. O rótulo da origem vem do ViaCEP. Para o CEP do currículo, ViaCEP por endereço.
 - **n8n**: não é chamado. A lógica copia os workflows "gerador-dossies", "enviar vagas automaticas" (nó Jev) e "resumo cv + match".
 
@@ -132,6 +134,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
   - campos manuais preenchidos ganham dos dados do banco;
   - texto colado ou DOCX vira `resumo_cv`; PDF e imagem vão anexados e substituem o `resumo_cv` do banco;
   - telefone, CEP e ids não entram no prompt (`FORA_DO_PROMPT`);
+  - **deslocamento** (`deslocamentoAteAVaga`): o `info_conducoes` do banco vem de uma automação de fora e podia ser de outra vaga ou de negócio antigo (o `juntarLinhas` completa com linhas velhas) — em 2026-12-14 um dossiê saiu com 1h56 e 3 conduções para um trajeto de 42 min no Maps. Agora o sistema calcula na hora, pelo Google (`GOOGLE_MAPS_API_KEY`), do CEP da pessoa até o endereço da vaga escolhida (rua, número, local e CEP), chegando no horário de entrada da vaga (primeiro HH:MM de `public.vaga.horario`, ou 08:00) no próximo dia útil. Principal = rota mais rápida; alternativa = a de menos conduções se gastar até 15 min a mais. O texto calculado substitui `info_conducoes` no JSON da IA. Sem cálculo (sem CEP, sem chave, Google sem rota), só usa o gravado quando o `id_vaga_escolhida` do negócio é a mesma vaga; senão o deslocamento sai do dossiê. A resposta traz `deslocamento: { origem: "google" | "banco" | "nenhum", texto }` e a tela mostra de onde veio, abaixo do texto;
   - vaga de estágio (`tipo_vaga = 1`) usa o prompt de estágio; as demais, o de CLT;
   - sem nome dá 422 `SEM_NOME`; sem currículo dá 422 `SEM_CURRICULO`; resposta `ERRO_DADOS_INCONSISTENTES` da IA dá 422 `DADOS_INCONSISTENTES`;
   - o botão "Salvar como nota no CRM" só aparece quando há `dealId`.

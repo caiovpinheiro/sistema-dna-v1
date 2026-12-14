@@ -41,7 +41,8 @@ function cepFormatado(cep: string) {
   return `${cep.slice(0, 5)}-${cep.slice(5)}`;
 }
 type Manual = { nome: string; idade: string; escolaridade: string; turno: string; bairroCidade: string };
-type Resultado = { dossie: string; tipo: "CLT" | "Estágio"; modelo: string; vaga: Vaga; curriculo: "enviado" | "banco" | "nenhum" };
+type Resultado = { dossie: string; tipo: "CLT" | "Estágio"; modelo: string; vaga: Vaga; curriculo: "enviado" | "banco" | "nenhum";
+  deslocamento?: { origem: "google" | "banco" | "nenhum"; texto: string | null } };
 
 const MANUAL_VAZIO: Manual = { nome: "", idade: "", escolaridade: "", turno: "", bairroCidade: "" };
 const TAMANHO_MAXIMO = 5 * 1024 * 1024;
@@ -364,6 +365,15 @@ export function DossiePage() {
               <>
                 <Textarea rows={18} value={dossie} onChange={(event) => { setDossie(event.target.value); setNotaSalva(false); }} />
                 <p className="text-xs text-slate-500">Revise e ajuste o texto antes de enviar para a empresa.</p>
+                {gerar.data?.data.deslocamento ? (
+                  <p className="text-xs text-slate-500">
+                    {gerar.data.data.deslocamento.origem === "google"
+                      ? `Deslocamento calculado agora pelo Google Maps, do CEP do candidato até a vaga. ${gerar.data.data.deslocamento.texto ?? ""}`
+                      : gerar.data.data.deslocamento.origem === "banco"
+                        ? "Deslocamento: usado o gravado no CRM para esta vaga (o Google não calculou a rota)."
+                        : "Sem deslocamento no dossiê: falta o CEP do candidato ou o Google não achou rota para esta vaga."}
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="ghost" onClick={() => void copiar()}>
                     {copiado ? <Check size={16} /> : <ClipboardCopy size={16} />} {copiado ? "Copiado" : "Copiar"}

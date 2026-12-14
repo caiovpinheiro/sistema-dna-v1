@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
 import type { CurriculoPreparado } from "../lib/curriculo/arquivo.js";
+import { calcularDeslocamento } from "../lib/dossie/deslocamento.js";
 import { PROMPT_DOSSIE_CLT, PROMPT_DOSSIE_ESTAGIO } from "../lib/dossie/prompts.js";
 import { crmRequest, CrmApiError } from "../origem/crm-dna.js";
 import { enderecoDaEmpresa, horarioDoEspelho, localDaEmpresa } from "./triagem.service.js";
@@ -110,6 +111,11 @@ export type Dossie = {
   vaga: VagaDossie;
   /** De onde veio o currículo usado: arquivo/texto enviado agora, resumo_cv do banco ou nenhum. */
   curriculo: "enviado" | "banco" | "nenhum";
+  /**
+   * Deslocamento que foi para a IA: "google" = calculado agora do CEP da pessoa até a vaga escolhida;
+   * "banco" = o info_conducoes gravado, só quando é da mesma vaga; "nenhum" = sem deslocamento no dossiê.
+   */
+  deslocamento: { origem: "google" | "banco" | "nenhum"; texto: string | null };
 };
 
 /**
@@ -357,7 +363,7 @@ function erroDoCrm(error: unknown): AppError {
 export class DossieService {
   constructor(
     private readonly db: Pool,
-    private readonly config: Pick<AppConfig, "OPENAI_API_KEY" | "OPENAI_API_URL" | "LUNA_MODEL" | "LUNA_TIMEOUT_MS"> & Partial<Pick<AppConfig, "CONTRATACAO_STATUS_ATIVO">>,
+    private readonly config: Pick<AppConfig, "OPENAI_API_KEY" | "OPENAI_API_URL" | "LUNA_MODEL" | "LUNA_TIMEOUT_MS"> & Partial<Pick<AppConfig, "CONTRATACAO_STATUS_ATIVO" | "GOOGLE_MAPS_API_KEY">>,
     private readonly crm: CrmFn = crmRequest,
     private readonly fetcher: FetchLike = fetch,
     private readonly agora: () => Date = () => new Date(),
@@ -610,6 +616,9 @@ export class DossieService {
       const bairroCidade = cep ? await bairroCidadeDoCep(cep, this.fetcher) : null;
       if (bairroCidade) dados.bairro_cidade = bairroCidade;
     }
+    const deslocamento = await this.deslocamentoAteAVaga(linha, linhaVaga);
+    if (deslocamento.texto) dados.info_conducoes = deslocamento.texto;
+    else delete dados.info_conducoes;
     if (!texto(dados.nome)) throw new AppError(422, "SEM_NOME", "Informe o nome do candidato ou busque o negócio no CRM.");
     const origemCurriculo: Dossie["curriculo"] = enviado ? "enviado" : texto(dados.resumo_cv) ? "banco" : "nenhum";
     if (origemCurriculo === "nenhum") throw new AppError(422, "SEM_CURRICULO", "Envie o currículo do candidato para gerar o dossiê.");
@@ -627,9 +636,39 @@ export class DossieService {
       tipo,
       modelo: this.modelo,
       curriculo: origemCurriculo,
+      deslocamento,
       vaga: { id: linhaVaga.id, cargo: texto(linhaVaga.cargo) ?? "Vaga", empresa: texto(linhaVaga.nome_fantasia) ?? "", tipo, local: localDaEmpresa(linhaVaga.local),
         endereco: enderecoDaEmpresa({ logradouro: linhaVaga.logradouro, numero: linhaVaga.numero, complemento: linhaVaga.complemento, cep: linhaVaga.empresa_cep }) },
     };
+  }
+
+  /**
+   * Deslocamento para o dossiê. O info_conducoes do banco vem de uma automação de fora e pode ser de outra vaga
+   * (ou de um negócio antigo, pelo juntarLinhas): por isso calcula agora pelo Google, do CEP da pessoa até o endereço
+   * da vaga escolhida. Sem cálculo, só aproveita o gravado quando o negócio aponta para a mesma vaga.
+   */
+  private async deslocamentoAteAVaga(linha: CandidatoDados | null, vaga: LinhaVaga): Promise<Dossie["deslocamento"]> {
+    const cep = cepDaPessoa(linha?.cep);
+    const cepVaga = cepDaPessoa(vaga.empresa_cep);
+    const destino = [
+      [texto(vaga.logradouro), texto(vaga.numero)].filter(Boolean).join(", "),
+      localDaEmpresa(vaga.local),
+      cepVaga ? `${cepVaga.slice(0, 5)}-${cepVaga.slice(5)}` : "",
+    ].filter(Boolean).join(" - ");
+    if (cep && destino && this.config.GOOGLE_MAPS_API_KEY) {
+      const calculado = await calcularDeslocamento({
+        origem: `${cep.slice(0, 5)}-${cep.slice(5)}, Brasil`,
+        destino: `${destino}, Brasil`,
+        horario: vaga.horario,
+        chave: this.config.GOOGLE_MAPS_API_KEY,
+        agora: this.agora(),
+        fetcher: this.fetcher,
+      });
+      if (calculado) return { origem: "google", texto: calculado.texto };
+    }
+    const gravado = texto(linha?.info_conducoes);
+    if (gravado && (await this.vagaDoId(linha?.id_vaga_escolhida)) === vaga.id) return { origem: "banco", texto: gravado };
+    return { origem: "nenhum", texto: null };
   }
 
   /** Grava o dossiê como nota no negócio, como o nó "Create a note on a deal" do n8n. Só quando o operador pede. */
