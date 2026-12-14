@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Paginacao, numeroPagina } from "@/components/paginacao";
 import { CabecalhoPagina, CampoFiltro, ResumoResultados } from "@/components/pagina";
-import { Badge, Card, Empty, Select, Skeleton } from "@/components/ui";
+import { Badge, Card, Empty, Input, Select, Skeleton } from "@/components/ui";
 import { api } from "@/lib/api";
 import { dateBr, formatCpf, regimeLabel, textoPlano } from "@/lib/format";
 import { BuscaInteligente } from "@/components/busca-inteligente";
@@ -45,15 +45,39 @@ function SituacaoRescisao({ item }: { item: Row }) {
   );
 }
 
+/** AAAA-MM-DD no fuso do navegador (o input type="date" usa este formato). */
+function isoLocal(data: Date) {
+  return `${data.getFullYear()}-${String(data.getMonth() + 1).padStart(2, "0")}-${String(data.getDate()).padStart(2, "0")}`;
+}
+
+/** Atalhos de período: primeiro e último dia do mês, ou os últimos 30 dias até hoje. */
+function periodoAtalho(atalho: "mes" | "mes-passado" | "30-dias"): { de: string; ate: string } {
+  const hoje = new Date();
+  if (atalho === "30-dias") {
+    const inicio = new Date(hoje);
+    inicio.setDate(inicio.getDate() - 29);
+    return { de: isoLocal(inicio), ate: isoLocal(hoje) };
+  }
+  const desloca = atalho === "mes" ? 0 : -1;
+  return {
+    de: isoLocal(new Date(hoje.getFullYear(), hoje.getMonth() + desloca, 1)),
+    ate: isoLocal(new Date(hoje.getFullYear(), hoje.getMonth() + desloca + 1, 0)),
+  };
+}
+
 export function RescisaoPage() {
   const [params, setParams] = useSearchParams();
   const pagina = numeroPagina(params);
   const q = params.get("q") ?? "";
   const regime = params.get("regime") ?? "";
+  // Período: pela data da rescisão (padrão) ou pela data de início do vínculo.
+  const datas = params.get("datas") === "inicio" ? "inicio" : "rescisao";
+  const de = params.get("de") ?? "";
+  const ate = params.get("ate") ?? "";
   // Muda só ao limpar: os campos (com defaultValue) voltam ao vazio.
   const [limpeza, setLimpeza] = useState(0);
   const result = useQuery({
-    queryKey: ["rescisao", q, regime, pagina],
+    queryKey: ["rescisao", q, regime, datas, de, ate, pagina],
     queryFn: () => api<Row[]>(`/api/v1/contratacoes?${new URLSearchParams({
       status: "1",
       rescisao: "1",
@@ -61,6 +85,8 @@ export function RescisaoPage() {
       pageSize: "20",
       ...(q ? { q } : {}),
       ...(regime ? { regime } : {}),
+      ...(de ? { [`${datas}_de`]: de } : {}),
+      ...(ate ? { [`${datas}_ate`]: ate } : {}),
     })}`),
   });
 
@@ -78,7 +104,16 @@ export function RescisaoPage() {
   }
 
   const lista = result.data;
-  const filtrando = Boolean(q || regime);
+  const filtrando = Boolean(q || regime || de || ate);
+
+  function aplicarPeriodo(novo: { de: string; ate: string }) {
+    const next = new URLSearchParams(params);
+    if (novo.de) next.set("de", novo.de); else next.delete("de");
+    if (novo.ate) next.set("ate", novo.ate); else next.delete("ate");
+    next.delete("page");
+    setParams(next);
+    setLimpeza((valor) => valor + 1);
+  }
   const total = lista ? Number(lista.meta?.total ?? lista.data.length) : null;
 
   return (
@@ -87,7 +122,7 @@ export function RescisaoPage() {
         titulo="Rescisão"
         descricao="Pessoas com vínculo ativo e quem já teve a rescisão gerada. Abra o registro para gerar a rescisão ou, se já foi gerada, para enviar e copiar o link de assinatura."
       />
-      <Card key={limpeza} className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:max-w-3xl">
+      <Card key={limpeza} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
         <CampoFiltro rotulo="Buscar">
           <BuscaInteligente
             ariaLabel="Busca"
@@ -105,6 +140,26 @@ export function RescisaoPage() {
             <option value="estagio">Estágio</option>
           </Select>
         </CampoFiltro>
+        <CampoFiltro rotulo="Período pela data">
+          <Select aria-label="Período pela data" defaultValue={datas} onChange={(event) => update("datas", event.target.value === "inicio" ? "inicio" : "")}>
+            <option value="rescisao">da rescisão</option>
+            <option value="inicio">de início</option>
+          </Select>
+        </CampoFiltro>
+        <CampoFiltro rotulo="De">
+          <Input aria-label={datas === "inicio" ? "Início de" : "Rescisão de"} type="date" defaultValue={de} max={ate || undefined} onChange={(event) => update("de", event.target.value)} />
+        </CampoFiltro>
+        <CampoFiltro rotulo="Até">
+          <Input aria-label={datas === "inicio" ? "Início até" : "Rescisão até"} type="date" defaultValue={ate} min={de || undefined} onChange={(event) => update("ate", event.target.value)} />
+        </CampoFiltro>
+        <div className="flex flex-wrap items-center gap-2 text-xs sm:col-span-2 lg:col-span-5">
+          <span className="text-slate-500">Atalhos:</span>
+          <button type="button" className="acao acao-cyan" onClick={() => aplicarPeriodo(periodoAtalho("mes"))}>Este mês</button>
+          <button type="button" className="acao acao-cyan" onClick={() => aplicarPeriodo(periodoAtalho("mes-passado"))}>Mês passado</button>
+          <button type="button" className="acao acao-cyan" onClick={() => aplicarPeriodo(periodoAtalho("30-dias"))}>Últimos 30 dias</button>
+          {de || ate ? <button type="button" className="acao" onClick={() => aplicarPeriodo({ de: "", ate: "" })}>Sem período</button> : null}
+          {datas === "rescisao" && (de || ate) ? <span className="text-slate-500">Com período pela data da rescisão, só aparece quem já teve a rescisão.</span> : null}
+        </div>
       </Card>
       <ResumoResultados total={total} singular="vínculo" plural="vínculos" filtrando={filtrando} carregando={result.isLoading} onLimpar={() => { setParams(new URLSearchParams()); setLimpeza((valor) => valor + 1); }} />
       {result.isLoading ? <Skeleton className="h-64" /> : result.isError ? (

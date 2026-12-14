@@ -59,6 +59,9 @@ export const contratacaoListSchema = z.object({
   rescisao: z.enum(["1"]).optional(),
   inicio_de: isoDateSchema.optional(),
   inicio_ate: isoDateSchema.optional(),
+  /** Data da rescisão (demissão) entre: a da rescisão gerada, senão a de encerramento do vínculo. Ativos ficam de fora. */
+  rescisao_de: isoDateSchema.optional(),
+  rescisao_ate: isoDateSchema.optional(),
 });
 
 export type ContratacaoCreate = z.infer<typeof contratacaoCreateSchema>;

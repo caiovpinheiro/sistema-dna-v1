@@ -482,6 +482,12 @@ export class ContratacaoRepository {
     const periodo = `replace(coalesce(nullif(btrim(cv.datainicio), ''), nullif(btrim(cv.data_contratacao), '')), '-', '/')`;
     if (query.inicio_de) add(`${periodo} >= $#`, isoToLegacy(query.inicio_de));
     if (query.inicio_ate) add(`${periodo} <= $#`, isoToLegacy(query.inicio_ate));
+    // Data da rescisão: a gravada na rescisão (aba Rescisão), senão a de encerramento do vínculo. Ativo não tem e fica de fora.
+    const demissao = query.rescisao
+      ? `left(replace(coalesce(nullif(btrim(rd.data_demissao), ''), nullif(btrim(cv.data_demicao), '')), '-', '/'), 10)`
+      : `left(replace(nullif(btrim(cv.data_demicao), ''), '-', '/'), 10)`;
+    if (query.rescisao_de) add(`${demissao} >= $#`, isoToLegacy(query.rescisao_de));
+    if (query.rescisao_ate) add(`${demissao} <= $#`, isoToLegacy(query.rescisao_ate));
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const joinRescisao = query.rescisao ? "LEFT JOIN dna_work.rescisao_documento rd ON rd.id_contratacao = cv.id_contratacao" : "";
     const camposRescisao = query.rescisao ? ", rd.assinatura AS rescisao_assinatura, rd.data_demissao AS rescisao_data" : "";
