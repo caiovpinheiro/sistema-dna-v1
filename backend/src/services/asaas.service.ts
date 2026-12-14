@@ -27,6 +27,9 @@ type EmpresaAsaas = {
 export type Cobranca = {
   id: string;
   id_empresa: string;
+  /** Grupo do interno (public.grupo); nulo se a empresa não está lá. */
+  grupo_id?: string | null;
+  grupo_nome?: string | null;
   empresa_razao: string | null;
   empresa_fantasia: string | null;
   empresa_cnpj: string | null;
@@ -125,6 +128,8 @@ export class AsaasService {
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
     const cobrancas = await this.db.query<Omit<Cobranca, "notas"> & { valor: string; valor_liquido: string | null }>(`
       SELECT c.id, c.id_empresa, e.razao_social AS empresa_razao, e.nome_fantasia AS empresa_fantasia, e.cnpj AS empresa_cnpj,
+             -- Grupo do interno (public.grupo), para o filtro e o relatório do grupo em Contas a receber.
+             g.id::text AS grupo_id, g.nome AS grupo_nome,
              c.descricao, c.valor::float8 AS valor, c.valor_liquido::float8 AS valor_liquido, c.vencimento::text AS vencimento,
              c.forma, c.status, c.situacao, c.url_pagamento, c.data_pagamento::text AS data_pagamento,
              (SELECT fc.situacao FROM dna_work.fatura_contestacao fc WHERE fc.id_cobranca = c.id ORDER BY fc.criado_em DESC LIMIT 1) AS contestacao,
@@ -142,6 +147,8 @@ export class AsaasService {
              ) AS envio
       FROM dna_work.cobranca_asaas c
       LEFT JOIN dna_work.empresa e ON e.id_empresa = c.id_empresa
+      LEFT JOIN public.empresa pe ON pe.id::text = c.id_empresa::text
+      LEFT JOIN public.grupo g ON g.id = pe.grupo_id
       ${clause}
       ORDER BY c.vencimento DESC
       LIMIT 200

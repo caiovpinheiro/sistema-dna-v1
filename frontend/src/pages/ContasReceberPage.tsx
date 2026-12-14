@@ -7,7 +7,7 @@ import { RelatorioEmpresaPainel } from "@/components/relatorio-empresa";
 import { Badge, Button, Card, Empty, Field, Input, Select, Skeleton } from "@/components/ui";
 import { ApiError, api } from "@/lib/api";
 import { dateBr, formatCnpj, money, textoPlano } from "@/lib/format";
-import { combinaBusca } from "@/components/busca-opcao";
+import { BuscaOpcao, combinaBusca } from "@/components/busca-opcao";
 
 type Nota = { id: string; tipo: string; valor: number; status: string; pdf_url: string | null };
 type ItemNota = { tipo: string; codigo: string; iss: string; descricao: string; valor: string };
@@ -15,6 +15,9 @@ type SugestaoNota = { notas: Array<{ tipo: string; codigo: string; iss: number; 
 type Cobranca = {
   id: string;
   id_empresa: string;
+  /** Grupo do interno (public.grupo); nulo se a empresa não está lá. */
+  grupo_id?: string | null;
+  grupo_nome?: string | null;
   empresa_razao: string | null;
   empresa_fantasia: string | null;
   empresa_cnpj: string | null;
@@ -73,6 +76,36 @@ function competencia(descricao: string) {
   return { mes: String(Number(encontrado[1])), ano: encontrado[2], consolidado: /consolidad/i.test(descricao) };
 }
 
+/** Nome da empresa da cobrança, para ordenar e mostrar. */
+function nomeDaCobranca(row: Pick<Cobranca, "empresa_fantasia" | "empresa_razao">) {
+  return semEntidades(textoPlano(row.empresa_fantasia || row.empresa_razao || "")).trim();
+}
+
+/** Gera o PDF do relatório do grupo no servidor e devolve o arquivo (para a prévia e para baixar). */
+async function pdfDoGrupo(titulo: string, cobrancas: Array<{ empresa: string; mes: string; ano: string; consolidado: boolean }>) {
+  const response = await fetch("/api/v1/faturamento/relatorio/grupo", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ titulo, cobrancas }),
+  });
+  if (!response.ok) {
+    const corpo = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(response.status, corpo?.error?.code ?? "ERRO", corpo?.error?.message ?? "Não foi possível gerar o relatório do grupo.");
+  }
+  return response.blob();
+}
+
+/** Salva o arquivo já gerado com o nome dado. */
+function salvarArquivo(url: string, arquivo: string) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = arquivo;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 function monthStart() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
@@ -92,6 +125,11 @@ export function ContasReceberPage() {
   const [situacao, setSituacao] = useState("");
   const [busca, setBusca] = useState("");
   const [empresaId, setEmpresaId] = useState("");
+  const [grupo, setGrupo] = useState("");
+  // Muda ao limpar os filtros, para o campo de grupo apagar o texto digitado.
+  const [campoGrupo, setCampoGrupo] = useState(0);
+  // Relatório do grupo: título, o título da prévia já gerada (url do PDF) e o estado.
+  const [relatorioGrupo, setRelatorioGrupo] = useState<{ titulo: string; tituloPrevia: string; url: string | null; gerando: boolean; erro: string } | null>(null);
   const [valor, setValor] = useState("");
   const [vencimento, setVencimento] = useState(monthEnd());
   const [descricao, setDescricao] = useState("");
@@ -100,7 +138,6 @@ export function ContasReceberPage() {
   const [aviso, setAviso] = useState("");
   const [marcadas, setMarcadas] = useState<string[]>([]);
   const [progresso, setProgresso] = useState<{ feito: number; total: number; acao: string } | null>(null);
-  const [acoesAbertas, setAcoesAbertas] = useState(false);
   const [pagamento, setPagamento] = useState<{ id: string; data: string } | null>(null);
   const [nota, setNota] = useState<{ id: string; origem: SugestaoNota["origem"] | "carregando"; itens: ItemNota[] } | null>(null);
   const [relatorio, setRelatorio] = useState<{ empresaId: string; mes: string; ano: string; consolidado: boolean } | null>(null);
@@ -118,8 +155,17 @@ export function ContasReceberPage() {
   // A busca de empresa também filtra a tabela: escolhida, só ela; digitando, as que batem com o nome ou o CNPJ.
   const termo = semEntidades(busca).trim().toLowerCase();
   const termoCnpj = busca.replace(/\D/g, "");
+  // Grupos que aparecem nas cobranças do período, para o filtro.
+  const grupos = [...new Map((query.data?.data ?? []).filter((row) => row.grupo_id).map((row) => [row.grupo_id!, textoPlano(row.grupo_nome || "Grupo sem nome")])).entries()]
+    .sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
+  // Pesquisa inteligente do grupo: acha pelo nome do grupo ou de qualquer empresa dele (palavras em qualquer ordem, sem acento).
+  const opcoesGrupo = grupos.map(([id, nome]) => {
+    const empresas = [...new Set((query.data?.data ?? []).filter((row) => row.grupo_id === id).map(nomeDaCobranca))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    return { id, label: nome, detalhe: `${empresas.length} ${empresas.length === 1 ? "empresa" : "empresas"}: ${empresas.join(" · ")}` };
+  });
   const rows = (query.data?.data ?? []).filter((row) => {
     if (situacao === "paga-sem-nota" && row.notas.some(notaValida)) return false;
+    if (grupo && row.grupo_id !== grupo) return false;
     if (empresaId) return row.id_empresa === empresaId;
     if (termo.length < 2) return true;
     const nomes = semEntidades(`${row.empresa_fantasia ?? ""} ${row.empresa_razao ?? ""}`);
@@ -142,6 +188,39 @@ export function ContasReceberPage() {
   const pagasSemNota = pagas.filter((row) => !row.notas.some(notaValida));
   const notasComErro = rows.filter((row) => row.situacao !== "cancelada" && row.notas.some((nota) => nota.status === "ERROR") && !row.notas.some(notaValida));
   const paraVerificar = selecionadas.filter((row) => row.situacao !== "cancelada");
+  // Relatório do grupo: as selecionadas com competência ("Faturamento M/AAAA"), também as canceladas (o relatório não depende do
+  // boleto), uma seção por filial e competência, em ordem de CNPJ (matriz, filial 0002, 0003…).
+  const paraGrupo = [...new Map(selecionadas
+    .filter((row) => competencia(row.descricao))
+    .map((row) => { const c = competencia(row.descricao)!; return [`${row.id_empresa}|${c.mes}|${c.ano}|${c.consolidado}`, row] as const; })).values()]
+    .sort((a, b) => (a.empresa_cnpj ?? "").replace(/\D/g, "").localeCompare((b.empresa_cnpj ?? "").replace(/\D/g, "")) || nomeDaCobranca(a).localeCompare(nomeDaCobranca(b), "pt-BR", { numeric: true }));
+  const cobrancasDoGrupo = () => paraGrupo.map((row) => { const c = competencia(row.descricao)!; return { empresa: row.id_empresa, mes: c.mes, ano: c.ano, consolidado: c.consolidado }; });
+  async function previaGrupo(titulo: string, anterior: string | null) {
+    setRelatorioGrupo({ titulo, tituloPrevia: "", url: anterior, gerando: true, erro: "" });
+    try {
+      const url = URL.createObjectURL(await pdfDoGrupo(titulo, cobrancasDoGrupo()));
+      if (anterior) URL.revokeObjectURL(anterior);
+      setRelatorioGrupo({ titulo, tituloPrevia: titulo, url, gerando: false, erro: "" });
+    } catch (error) {
+      setRelatorioGrupo({ titulo, tituloPrevia: "", url: anterior, gerando: false, erro: error instanceof ApiError ? error.message : "Não foi possível gerar o relatório do grupo." });
+    }
+  }
+  function abrirRelatorioGrupo() {
+    const competencias = [...new Set(paraGrupo.map((row) => { const c = competencia(row.descricao)!; return `${c.mes.padStart(2, "0")}/${c.ano}`; }))];
+    const nomesGrupo = [...new Set(paraGrupo.map((row) => textoPlano(row.grupo_nome || "")).filter(Boolean))];
+    const nome = (grupo ? grupos.find(([id]) => id === grupo)?.[1] : null) ?? (nomesGrupo.length === 1 ? nomesGrupo[0] : nomeDaCobranca(paraGrupo[0]!));
+    void previaGrupo(`Relatório de faturamento ${competencias.join(", ")} – ${nome}`, null);
+  }
+  function fecharRelatorioGrupo() {
+    if (relatorioGrupo?.url) URL.revokeObjectURL(relatorioGrupo.url);
+    setRelatorioGrupo(null);
+  }
+  function baixarRelatorioGrupo() {
+    if (!relatorioGrupo?.url) return;
+    const competencias = [...new Set(cobrancasDoGrupo().map((c) => `${c.mes.padStart(2, "0")}-${c.ano}`))];
+    const nomeArquivo = relatorioGrupo.tituloPrevia.replace(/^Relatório de faturamento\s*[\d/, ]*[–-]\s*/i, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Grupo";
+    salvarArquivo(relatorioGrupo.url, `Relatorio_Faturamento_${competencias.join("_")}_${nomeArquivo}.pdf`);
+  }
 
   function falha(error: unknown) {
     setErro(error instanceof ApiError ? error.message : "Não foi possível concluir a operação.");
@@ -338,14 +417,15 @@ export function ContasReceberPage() {
   }
 
   function executar(acao: "relatorio" | "nota" | "verificar") {
-    setAcoesAbertas(false);
     if (acao === "relatorio") void enviarPendentes(paraRelatorio.map((row) => row.id));
     if (acao === "nota") void emitirNotasEmLote(paraNota);
     if (acao === "verificar") void verificarEmLote(paraVerificar);
   }
 
-  const filtrando = de !== monthStart() || ate !== monthEnd() || Boolean(situacao) || Boolean(busca) || Boolean(empresaId);
+  const filtrando = de !== monthStart() || ate !== monthEnd() || Boolean(situacao) || Boolean(busca) || Boolean(empresaId) || Boolean(grupo);
   function limparFiltros() {
+    setGrupo("");
+    setCampoGrupo((atual) => atual + 1);
     setDe(monthStart());
     setAte(monthEnd());
     setSituacao("");
@@ -414,7 +494,7 @@ export function ContasReceberPage() {
       </Card>
 
       <Card>
-        <div className="grid gap-3 sm:grid-cols-3 lg:max-w-3xl">
+        <div className="grid gap-3 sm:grid-cols-2 lg:max-w-4xl lg:grid-cols-4">
           <CampoFiltro rotulo="Vencimento de"><Input type="date" aria-label="De" value={de} onChange={(event) => setDe(event.target.value)} /></CampoFiltro>
           <CampoFiltro rotulo="Até"><Input type="date" aria-label="Até" value={ate} onChange={(event) => setAte(event.target.value)} /></CampoFiltro>
           <CampoFiltro rotulo="Situação">
@@ -425,6 +505,16 @@ export function ContasReceberPage() {
               <option value="cancelada">Cancelada</option>
               <option value="paga-sem-nota">Paga sem nota fiscal</option>
             </Select>
+          </CampoFiltro>
+          <CampoFiltro rotulo="Grupo">
+            <BuscaOpcao
+              key={campoGrupo}
+              ariaLabel="Grupo"
+              placeholder="Todos os grupos"
+              value={grupo}
+              opcoes={opcoesGrupo}
+              onChange={(id) => { if (id !== grupo) { setGrupo(id); setMarcadas([]); } }}
+            />
           </CampoFiltro>
         </div>
       </Card>
@@ -454,7 +544,12 @@ export function ContasReceberPage() {
               <span className="text-sm text-slate-600">
                 <span className="font-bold tabular-nums text-navy-900">{selecionadas.length}</span> {selecionadas.length === 1 ? "selecionada" : "selecionadas"}, <span className="font-semibold tabular-nums">{money(soma(selecionadas))}</span>
               </span>
-              <Button type="button" disabled={Boolean(progresso)} onClick={() => setAcoesAbertas(true)}><Send size={16} /> Escolher ação</Button>
+              <AcaoLote icone={<Send size={16} />} titulo="Enviar relatório e boleto" dica="Por e-mail, para as cobranças a pagar que ainda não tiveram o relatório enviado. Usa o boleto que já existe." alcance={paraRelatorio.length} desligada={Boolean(progresso)} onClick={() => executar("relatorio")} />
+              <AcaoLote icone={<FileText size={16} />} titulo="Emitir notas que faltam" dica="Só as cobranças que ficaram sem nota (erro no Asaas ou cobrança antiga), com o serviço e o ISS do relatório do mês." alcance={paraNota.length} desligada={Boolean(progresso)} onClick={async () => {
+                if (await confirmar({ titulo: "Emitir notas fiscais?", mensagem: `Emitir a nota fiscal de ${paraNota.length} cobrança(s) no Asaas?`, confirmar: "Emitir notas", perigo: false })) executar("nota");
+              }} />
+              <AcaoLote icone={<Download size={16} />} titulo="Relatório do grupo (PDF)" dica="Um PDF só com o relatório de cada filial selecionada: uma tabela por CNPJ, o total de cada uma e o total geral. Vale também para cobrança cancelada." alcance={paraGrupo.length} desligada={Boolean(progresso)} onClick={abrirRelatorioGrupo} />
+              <AcaoLote icone={<RefreshCw size={16} />} titulo="Verificar no Asaas" dica="Consulta a situação de cada cobrança e atualiza pagamento e régua." alcance={paraVerificar.length} desligada={Boolean(progresso)} onClick={() => executar("verificar")} />
               <button type="button" className="text-sm font-semibold text-slate-500 hover:text-navy-900" onClick={() => setMarcadas([])}>Limpar seleção</button>
             </>
           ) : <span className="text-sm text-slate-500">Marque as cobranças para enviar relatório, emitir nota ou verificar várias de uma vez.</span>}
@@ -550,46 +645,40 @@ export function ContasReceberPage() {
         <Empty title="Nenhuma cobrança com vencimento neste mês" text="Gere uma cobrança acima ou mude o período de vencimento." />
       )}
 
-      {acoesAbertas ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="acoes-titulo" onClick={(event) => { if (event.target === event.currentTarget) setAcoesAbertas(false); }}>
-          <Card className="motion-pop grid w-full max-w-lg gap-4">
+      {relatorioGrupo ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-navy-950/40 p-4" role="dialog" aria-modal="true" aria-labelledby="grupo-titulo" onClick={(event) => { if (event.target === event.currentTarget && !relatorioGrupo.gerando) fecharRelatorioGrupo(); }}>
+          <Card className="motion-pop grid max-h-[94vh] w-full max-w-5xl grid-rows-[auto_auto_minmax(0,1fr)_auto] gap-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="acoes-titulo" className="text-[15px] font-bold text-navy-900">O que fazer com {selecionadas.length === 1 ? "a cobrança selecionada" : `as ${selecionadas.length} cobranças selecionadas`}?</h2>
-                <p className="text-sm text-slate-500">Total selecionado: <span className="font-semibold tabular-nums">{money(soma(selecionadas))}</span>. Cada ação só vale para as cobranças em que ela se aplica.</p>
+                <h2 id="grupo-titulo" className="text-[15px] font-bold text-navy-900">Relatório do grupo</h2>
+                <p className="text-sm text-slate-500">{paraGrupo.length} {paraGrupo.length === 1 ? "filial" : "filiais"}: {paraGrupo.map((row) => `${nomeDaCobranca(row)} (${row.descricao.match(/^Faturamento\s+\S+/)?.[0]?.replace("Faturamento ", "") ?? ""})`).join(" · ")}. Cada uma com o relatório da cobrança (o editado e salvo, se houver).</p>
               </div>
-              <button type="button" aria-label="Fechar" className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" onClick={() => setAcoesAbertas(false)}><X size={18} /></button>
+              <button type="button" aria-label="Fechar" disabled={relatorioGrupo.gerando} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" onClick={fecharRelatorioGrupo}><X size={18} /></button>
             </div>
-            <div className="grid gap-2">
-              <OpcaoLote
-                icone={<Send size={18} />}
-                titulo="Enviar relatório e boleto por e-mail"
-                texto="Para as cobranças a pagar que ainda não tiveram o relatório enviado. Usa o boleto que já existe."
-                alcance={paraRelatorio.length}
-                total={selecionadas.length}
-                onEscolher={() => executar("relatorio")}
-              />
-              <OpcaoLote
-                icone={<FileText size={18} />}
-                titulo="Emitir as notas que faltam"
-                texto="A nota sai sozinha quando a cobrança é criada. Aqui, só as que ficaram sem nota (erro no Asaas ou cobrança antiga), com o serviço e o ISS do relatório do mês."
-                alcance={paraNota.length}
-                total={selecionadas.length}
-                onEscolher={async () => {
-                  if (await confirmar({ titulo: "Emitir notas fiscais?", mensagem: `Emitir a nota fiscal de ${paraNota.length} cobrança(s) no Asaas?`, confirmar: "Emitir notas", perigo: false })) executar("nota");
-                }}
-              />
-              <OpcaoLote
-                icone={<RefreshCw size={18} />}
-                titulo="Verificar no Asaas"
-                texto="Consulta a situação de cada cobrança e atualiza pagamento e régua."
-                alcance={paraVerificar.length}
-                total={selecionadas.length}
-                onEscolher={() => executar("verificar")}
-              />
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <Field label="Título do relatório">
+                  <Input value={relatorioGrupo.titulo} maxLength={160} onChange={(event) => setRelatorioGrupo({ ...relatorioGrupo, titulo: event.target.value })} />
+                </Field>
+              </div>
+              {relatorioGrupo.titulo !== relatorioGrupo.tituloPrevia ? (
+                <Button type="button" variant="secondary" disabled={relatorioGrupo.gerando || relatorioGrupo.titulo.trim().length < 3} onClick={() => void previaGrupo(relatorioGrupo.titulo, relatorioGrupo.url)}>
+                  <RefreshCw size={16} /> Atualizar prévia
+                </Button>
+              ) : null}
             </div>
-            <div className="flex justify-end">
-              <Button type="button" variant="secondary" onClick={() => setAcoesAbertas(false)}>Cancelar</Button>
+            <div className="min-h-[60vh] overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+              {relatorioGrupo.url ? (
+                <iframe title="Prévia do relatório do grupo" src={relatorioGrupo.url} className="h-full min-h-[60vh] w-full" />
+              ) : relatorioGrupo.gerando ? <Skeleton className="h-full min-h-[60vh]" /> : null}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {relatorioGrupo.erro ? <Alerta>{relatorioGrupo.erro}</Alerta> : null}
+              {relatorioGrupo.gerando ? <span className="text-sm text-slate-500">Gerando a prévia…</span> : null}
+              <Button type="button" variant="secondary" disabled={relatorioGrupo.gerando} onClick={fecharRelatorioGrupo}>Fechar</Button>
+              <Button type="button" disabled={relatorioGrupo.gerando || !relatorioGrupo.url || relatorioGrupo.titulo !== relatorioGrupo.tituloPrevia} onClick={baixarRelatorioGrupo}>
+                <Download size={16} /> Baixar PDF
+              </Button>
             </div>
           </Card>
         </div>
@@ -707,21 +796,12 @@ function ResumoValor({ rotulo, valor, detalhe, tom }: { rotulo: string; valor: s
   );
 }
 
-/** Uma ação em lote na janela "Escolher ação": diz quantas selecionadas ela alcança e fica desligada se nenhuma. */
-function OpcaoLote({ icone, titulo, texto, alcance, total, onEscolher }: { icone: React.ReactNode; titulo: string; texto: string; alcance: number; total: number; onEscolher: () => void }) {
+/** Uma ação em lote na barra da seleção: mostra quantas selecionadas ela alcança e fica desligada se nenhuma. */
+function AcaoLote({ icone, titulo, dica, alcance, desligada, onClick }: { icone: React.ReactNode; titulo: string; dica: string; alcance: number; desligada: boolean; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      disabled={alcance === 0}
-      onClick={onEscolher}
-      className="flex w-full items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-cyan-500 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      <span className="mt-0.5 text-cyan-700">{icone}</span>
-      <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="text-sm font-bold text-navy-900">{titulo}</span>
-        <span className="text-xs text-slate-500">{texto}</span>
-      </span>
-      <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold tabular-nums text-slate-600">{alcance} de {total}</span>
-    </button>
+    <Button type="button" variant="secondary" title={dica} disabled={desligada || alcance === 0} onClick={onClick}>
+      {icone} {titulo}
+      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-slate-600">{alcance}</span>
+    </Button>
   );
 }

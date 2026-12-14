@@ -1,3 +1,4 @@
+import { buildRelatorioGrupoPdf, type SecaoRelatorioGrupo } from "../lib/relatorio-grupo-pdf.js";
 import type { Db } from "../repositories/sql.js";
 import { many, one, REGIME_SQL } from "../repositories/sql.js";
 import { condicaoPorPalavras, palavrasDaBusca } from "../lib/busca-texto.js";
@@ -22,6 +23,8 @@ export type ItemRelatorio = {
   valor: number;
   /** Só no relatório consolidado: a unidade (filial) de onde vem a linha. */
   unidade?: string | null;
+  /** Data do desligamento (como no cadastro, AAAA/MM/DD), só em quem saiu. Linha salva antes desta coluna não tem. */
+  desligamento?: string | null;
 };
 
 /** Chave do relatório salvo: o consolidado da matriz fica separado do relatório só dela. */
@@ -414,6 +417,7 @@ export class LegadoService {
       inicio: linha.inicio,
       situacao: linha.demissao ? "Desligado" : "Ativo",
       valor: Number(linha.valor),
+      ...(linha.demissao ? { desligamento: linha.demissao } : {}),
       ...(consolidado ? { unidade: linha.unidade } : {}),
     }));
     return {
@@ -471,6 +475,34 @@ export class LegadoService {
       itens: salvo ? salvo.itens : calculado.itens,
       total: salvo ? salvo.total : calculado.total,
     };
+  }
+
+  /**
+   * Relatório do grupo em PDF: uma seção por cobrança escolhida (filial e competência), com as linhas que valem no
+   * relatório dela (as salvas sem enviar, se houver, senão as calculadas). No consolidado, uma seção por unidade.
+   */
+  async relatorioGrupoPdf(titulo: string, cobrancas: Array<{ empresa: string; mes: string; ano: string; consolidado?: boolean }>) {
+    const competencias = new Set(cobrancas.map((item) => `${item.mes.padStart(2, "0")}/${item.ano}`));
+    const secoes: SecaoRelatorioGrupo[] = [];
+    for (const item of cobrancas) {
+      const relatorio = await this.relatorioComEdicao(item.empresa, item.mes, item.ano, Boolean(item.consolidado));
+      // Linha salva sem a data de saída: pega a do calculado, pelo nome.
+      const saida = new Map(relatorio.calculado.itens.filter((linha) => linha.desligamento).map((linha) => [chaveNome(linha.nome), linha.desligamento]));
+      const linhas = relatorio.itens.map((linha) => ({ ...linha, desligamento: linha.desligamento ?? saida.get(chaveNome(linha.nome)) ?? null }));
+      const competencia = competencias.size > 1 ? ` · ${item.mes.padStart(2, "0")}/${item.ano}` : "";
+      const cnpj = cnpjBr(relatorio.cnpj);
+      if (item.consolidado) {
+        const unidades = new Map<string, typeof linhas>();
+        for (const linha of linhas) {
+          const nome = nomeDaFilial(linha.unidade ?? relatorio.empresa);
+          unidades.set(nome, [...(unidades.get(nome) ?? []), linha]);
+        }
+        for (const [unidade, doGrupo] of unidades) secoes.push({ titulo: `${unidade}${competencia}`, linhas: doGrupo });
+      } else {
+        secoes.push({ titulo: `${nomeDaFilial(relatorio.empresa)}${cnpj ? ` — CNPJ ${cnpj}` : ""}${competencia}`, linhas });
+      }
+    }
+    return buildRelatorioGrupoPdf({ titulo, subtitulo: "DNA Work · Departamento Financeiro", secoes });
   }
 
   async salvarRelatorio(idEmpresa: string, mes: string, ano: string, itens: ItemRelatorio[], consolidado = false) {
@@ -1146,4 +1178,22 @@ export class LegadoService {
     `, [...params, tamanho, offset]);
     return { data: rows, meta: { total: total?.total ?? 0, page: pagina, pageSize: tamanho } };
   }
+}
+
+/** Nome para comparar linhas (sem acento, maiúscula e espaços repetidos). */
+function chaveNome(nome: string | null | undefined) {
+  return String(nome ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** "26155319000180" vira "26.155.319/0001-80"; outro formato fica como veio. */
+function cnpjBr(cnpj: string | null | undefined) {
+  const digitos = String(cnpj ?? "").replace(/\D/g, "");
+  return digitos.length === 14 ? digitos.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") : String(cnpj ?? "").trim();
+}
+
+/** "Supermercados Confianca ( Loja 2)" vira "Loja 2": o que está entre parênteses no fim é o nome da filial. */
+function nomeDaFilial(nome: string | null | undefined) {
+  const texto = String(nome ?? "").replace(/\s+/g, " ").trim();
+  const filial = texto.match(/\(\s*([^()]{3,})\s*\)\s*$/)?.[1]?.trim();
+  return filial || texto;
 }

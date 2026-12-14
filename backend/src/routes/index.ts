@@ -896,6 +896,16 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     nome: item.nome ?? null, cargo: item.cargo ?? null, modalidade: item.modalidade ?? null, inicio: item.inicio ?? null, situacao: item.situacao, valor: item.valor,
     ...(request.body.consolidado ? { unidade: item.unidade ?? null } : {}),
   })), Boolean(request.body.consolidado))));
+  // Relatório do grupo: as filiais escolhidas em Contas a receber num PDF só (uma seção por CNPJ).
+  api.post("/api/v1/faturamento/relatorio/grupo", {
+    schema: { tags: ["faturamento"], body: z.object({
+      titulo: z.string().trim().min(3).max(160),
+      cobrancas: z.array(z.object({ empresa: z.string().min(1), mes: z.string().regex(/^\d{1,2}$/), ano: z.string().regex(/^\d{4}$/), consolidado: z.boolean().optional() })).min(1).max(60),
+    }) },
+  }, async (request, reply) => {
+    const pdf = await legado.relatorioGrupoPdf(request.body.titulo, request.body.cobrancas);
+    return reply.type("application/pdf").header("Content-Disposition", "attachment; filename=\"relatorio-grupo.pdf\"").send(pdf);
+  });
   api.delete("/api/v1/faturamento/relatorio", {
     schema: { tags: ["faturamento"], querystring: z.object({ empresa: z.string().min(1), mes: z.string(), ano: z.string(), consolidado: z.enum(["1"]).optional() }) },
   }, async (request) => ok(await legado.descartarRelatorio(request.query.empresa, request.query.mes, request.query.ano, request.query.consolidado === "1")));
