@@ -128,7 +128,10 @@ function CartaoVaga({ vaga, marcada, onAlternar, turno, children }: { vaga: Vaga
                 Prioridade baixa
               </span>
             ) : null}
-            <p className="text-[15px] font-bold leading-snug text-navy-900">{vaga.title}</p>
+            <p className="text-[15px] font-bold leading-snug text-navy-900">
+              {vaga.title}
+              {vaga.codigo ? <span className="ml-2 align-middle text-xs font-semibold tabular-nums text-slate-500">Código {vaga.codigo}</span> : null}
+            </p>
             <p className="text-sm text-slate-500">{vaga.company || "Empresa não informada"}</p>
           </div>
           <Badge value={estagio ? "estagio" : "clt"}>{vaga.contractType}</Badge>

@@ -156,12 +156,18 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   const termos = new TermoService(context.db, context.config);
   const servicoContratacoes = new ContratacaoService(context.db, contratacoes, vagas, candidatos, context.config, context.capabilities, processos);
   const cargos = new CargoService(context.db, context.config);
-  // Vagas abertas do cadastro -> public.vaga (triagem). Só Postgres.
+  // Vagas abertas do cadastro -> public.vaga (triagem e n8n). Só Postgres. Gravado na hora por quem abre, reabre, fecha ou
+  // contrata vaga (não há mais cópia periódica). Falha aqui não desfaz a ação; fica no log.
   const vagasAbertas = new VagasAbertasSyncService(context.db, context.config, app.log);
+  const espelharVagas = (origem: string) => (ids: string[]) =>
+    vagasAbertas.espelhar(ids, origem).catch((error: unknown) => {
+      app.log.error({ origem, ids, erro: error instanceof Error ? error.message : String(error) }, "vagas: falha ao gravar public.vaga na hora");
+    });
+  servicoContratacoes.espelharVagas = espelharVagas("contratacao");
   const services = {
     candidatos: new CandidatoService(context.db, candidatos),
     empresas: new EmpresaService(context.db, empresas, { apiKey: context.config.GOOGLE_MAPS_API_KEY, log: app.log }),
-    vagas: new VagaService(context.db, vagas, empresas, context.config, context.capabilities, () => vagasAbertas.alinhar("situacao")),
+    vagas: new VagaService(context.db, vagas, empresas, context.config, context.capabilities, espelharVagas("vaga")),
     contratacoes: servicoContratacoes,
     processos,
     dashboard: new DashboardService(context.db, contratacoes, context.config),
@@ -173,7 +179,8 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
     acesso: new AcessoService(context.db, context.config),
     cadastro: new CadastroService(context.db, context.config, cargos),
     cargos,
-    triagem: new TriagemService(context.db, () => vagasAbertas.alinhar("triagem"), context.config, app.log),
+    // A busca da triagem não copia mais as vagas antes de buscar: public.vaga já é gravado na hora.
+    triagem: new TriagemService(context.db, null, context.config, app.log),
     curriculo: new CurriculoService(context.config),
     matching: new TriagemMatchingService(context.db, context.config, criarTransporteJev(context.config)),
     dossie: new DossieService(context.db, context.config),
@@ -192,7 +199,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
   app.addHook("onRequest", async (request, reply) => {
     const path = request.url.split("?")[0];
     if (request.method === "OPTIONS") return;
-    if (path === "/health" || path === "/api/v1/auth/login" || path === "/api/v1/zapsign/webhook" || path === "/api/v1/asaas/webhook" || path === "/api/v1/webhooks/lead-criado" || path === "/api/v1/webhooks/ganho" || path === "/api/v1/servico/ping" || path === "/api/v1/servico/empresas" || path === "/api/v1/servico/processos" || path === "/api/v1/servico/candidatos" || path === "/api/v1/servico/vagas" || path === "/api/v1/servico/faturamento/aprovar" || path.startsWith("/docs")) return;
+    if (path === "/health" || path === "/api/v1/auth/login" || path === "/api/v1/zapsign/webhook" || path === "/api/v1/asaas/webhook" || path === "/api/v1/webhooks/lead-criado" || path === "/api/v1/webhooks/ganho" || path === "/api/v1/servico/ping" || path === "/api/v1/servico/empresas" || path === "/api/v1/servico/processos" || path === "/api/v1/servico/candidatos" || path === "/api/v1/servico/vagas" || path === "/api/v1/servico/vagas/espelhar" || path === "/api/v1/servico/faturamento/aprovar" || path.startsWith("/docs")) return;
     if (path.startsWith("/api/")) {
       await app.authenticate(request);
       if (path !== "/api/v1/auth/logout") await renovarSessao(request, reply, context.config);
@@ -367,6 +374,21 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
       }
       throw error;
     }
+  });
+  /**
+   * Portal das empresas: depois de mexer em vaga direto no cadastro (cancelar, cadastro público com vaga), grava public.vaga
+   * na hora para essas vagas (entra a aberta, sai a fechada).
+   */
+  app.post("/api/v1/servico/vagas/espelhar", async (request, reply) => {
+    if (!tokenDoServico(request.headers["x-service-token"], context.config.SERVICE_TOKEN)) {
+      return reply.code(401).send({ success: false, error: { code: "SERVICO_NEGADO", message: "Serviço não autorizado." } });
+    }
+    const corpo = z.object({ ids: z.array(z.string().trim().min(1).max(40)).min(1).max(200) }).safeParse(request.body ?? {});
+    if (!corpo.success) {
+      return reply.code(422).send({ success: false, error: { code: "VALIDACAO", message: "Informe os ids das vagas.", details: corpo.error.issues } });
+    }
+    const resultado = await vagasAbertas.espelhar(corpo.data.ids, "portal");
+    return { success: true, data: { inseridas: resultado.inseridas, apagadas: resultado.apagadas, erros: resultado.erros }, meta: {} };
   });
   /** Portal das empresas: a empresa conferiu o relatório "Em conferência" e aprovou. Gera o boleto (e a nota) na hora. */
   app.post("/api/v1/servico/faturamento/aprovar", async (request, reply) => {

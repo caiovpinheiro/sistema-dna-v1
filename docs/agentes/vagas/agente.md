@@ -1,6 +1,6 @@
 # Agente — Vagas
 
-> Última revisão: 2026-12-11 (código da vaga gerado por `lib/codigo-vaga.ts` também no `POST /api/v1/vagas`, que antes criava vaga sem código; sorteio dentro da transação); 2026-12-09 (botão Copiar ao lado do código no topo da ficha; código novo da vaga conferido também contra dna_work.vaga.codigo); 2026-12-08 (sync de vagas: vaga com endereço próprio fica no endereço dela em public.vaga); 2026-12-07 (sugeridos: contagem tipa lat/lng, que quebrava vaga sem km); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: CadastroService.modelosSomenteLeitura para o MCP)
+> Última revisão: 2026-12-11 (public.vaga gravada na hora por quem abre, reabre, fecha ou contrata vaga, `VagasAbertasSyncService.espelhar`; sem cópia antes da busca da Triagem; portal abre vaga de empresa que não estava no interno ou estava inativa); 2026-12-11 (código da vaga gerado por `lib/codigo-vaga.ts` também no `POST /api/v1/vagas`, que antes criava vaga sem código; sorteio dentro da transação); 2026-12-09 (botão Copiar ao lado do código no topo da ficha; código novo da vaga conferido também contra dna_work.vaga.codigo); 2026-12-08 (sync de vagas: vaga com endereço próprio fica no endereço dela em public.vaga); 2026-12-07 (sugeridos: contagem tipa lat/lng, que quebrava vaga sem km); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-26 (Fase 3 do MCP: CadastroService.modelosSomenteLeitura para o MCP)
 
 ## Para que serve
 
@@ -104,15 +104,17 @@ Menu: `vagaLinks` em `frontend/src/components/shell.tsx` (linhas 36-39). Para li
 
 **Lightsail (MySQL antigo): desligado desde 18/11/2026.** O sistema não lê nem grava mais nada lá; `db/mysql.ts` foi removido. O pacote `mysql2` e as variáveis `DNA_WORK_DB_*` também foram removidos. A fonte de tudo é o Postgres (`dna_work.*` e `public.*`).
 
-**Alinhamento de `public.vaga`** (`VagasAbertasSyncService.alinhar`, só Postgres, um por vez)
-- Roda quando a situação de uma vaga muda (`VagaService.update`) e no começo de cada busca da Triagem. Não tem mais agenda.
+**Gravação de `public.vaga` na hora** (`VagasAbertasSyncService.espelhar(ids)`, só Postgres)
+- Medida provisória até existir uma tabela só de vaga: `public.vaga` (triagem e n8n) é gravada **na hora**, só para as vagas que mudaram. Não há mais cópia periódica nem cópia antes da busca da Triagem.
+- Quem chama: `CadastroService.criarVaga` (grava `public.vaga` direto na transação), `VagaService.create` (`POST /api/v1/vagas`), `VagaService.update` quando a situação muda, `ContratacaoService` (última posição preenchida, troca de vaga) e o desfazer do TCE (`espelharVagaDa`), e o portal das empresas pela rota `POST /api/v1/servico/vagas/espelhar` (`x-service-token`, corpo `{ ids }`) depois de cancelar vaga ou do cadastro público. Falha aqui não desfaz a ação; fica no log "vagas: falha ao gravar public.vaga na hora".
+- `executar` sem `ids` ainda confere todas as vagas (rota manual `POST /api/v1/configuracoes/sync`). As regras abaixo valem para os dois casos.
 - Lê `dna_work.vaga` + `dna_work.empresa` com `sede = 10`, `status = 0` e `tipo_vaga IN (1,2,4)`; benefícios de `dna_work.beneficio_vaga`/`dna_work.beneficio`.
 - Insere em `public.vaga` as abertas que faltam (se a empresa já está em `public.empresa`; as outras viram "pendentes").
 - Alinha grade, turno, idade, salário e benefícios das que já existem. **O texto do horário em `public.vaga` é mantido** (vem do Notion ou da edição); só a grade é corrigida.
 - Vaga com endereço próprio (`dna_work.vaga_endereco` com CEP de 8 dígitos diferente do CEP da empresa, como a do cadastro público num local que não é o do CNPJ): a cópia entra com a coordenada da empresa e, no mesmo ciclo, `sincronizarEnderecoDasVagas` (`lib/empresa-endereco.ts`) grava em `public.vaga` o CEP e a coordenada do endereço da vaga. O alinhamento de endereço da empresa não volta a mexer nela. Detalhes em `docs/agentes/triagem/agente.md`.
 - **Apaga** de `public.vaga` as que estão com status diferente de 0 em `dna_work.vaga`. No fim, `reagruparVagaIds`.
 
-**Ciclo manual/agendado** (`SyncCicloService`: vagas abertas, cargos e Notion)
+**Ciclo manual/agendado** (`SyncCicloService`: endereço das empresas, cargos e Notion; a cópia das vagas abertas saiu do ciclo)
 2. **cargos** (`CargosSyncService.executar`, linha 89): para `public.vaga` e `public.vaga_repetida`, cria em `public.cargo` (vazios) os cargos que faltam, liga `cargo_id` e completa `descricao`/`requisitos` vazios com os do cargo.
 3. **notion** (`NotionSyncService`):
    - lê blocos/tabelas do Notion (`NOTION_TOKEN`, API `2022-06-28`) e, para vagas abertas em `dna_work.vaga` cujo `codigo` segue o padrão `ABC-123`, grava os turnos do Notion em `dna_work.vaga` e em `public.vaga.horario`;

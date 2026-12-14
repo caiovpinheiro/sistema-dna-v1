@@ -4,6 +4,8 @@ export type Tipo = "CLT" | "Estágio";
 
 export type Vaga = {
   id: string;
+  /** Código da vaga no cadastro (ex.: RSE-1730). */
+  codigo?: string;
   title: string;
   company: string;
   location: string;

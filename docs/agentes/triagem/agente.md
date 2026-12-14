@@ -1,6 +1,6 @@
 # Agente — Triagem
 
-> Última revisão: 2026-12-08 (vaga com endereço próprio: a busca mede e mostra o endereço da vaga, não o da empresa)
+> Última revisão: 2026-12-14 (cartão mostra o código da vaga); 2026-12-11 (a busca não copia mais as vagas antes de buscar; public.vaga é gravada na hora); 2026-12-08 (vaga com endereço próprio: a busca mede e mostra o endereço da vaga, não o da empresa)
 
 ## Para que serve
 
@@ -70,7 +70,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
 - `public.candidatos_dados`: lida pelo dossiê, nunca gravada aqui. Campos: `dealId`, `telefone`, `resumo_cv`, `nome`, `idade`, `escolaridade`, `turno`, `sexo`, `"teste comportamental"`, `info_conducoes`, `resumo_entrevista`, `id_vaga_escolhida`, `id_empresa`, entre outros. A consulta fica em `SQL_CANDIDATO` (dossie.service.ts:74).
 
 **Lightsail: não é mais usado** (desligado em 18/11/2026). `empresasPendentes` lê `dna_work.empresa` + `dna_work.vaga` (`sede = 10`, `status = 0`).
-- Antes de cada busca, `buscar` chama o alinhamento de `public.vaga` com as vagas abertas do cadastro (`VagasAbertasSyncService.alinhar`) e a consulta só traz vaga com `dna_work.vaga.status = 0` (contratada, pausada ou fechada não aparece).
+- A busca não copia mais as vagas antes de buscar: `public.vaga` é gravada na hora por quem abre, reabre, fecha ou contrata vaga (`VagasAbertasSyncService.espelhar`, ver `docs/agentes/vagas/agente.md`). A consulta só traz vaga com `dna_work.vaga.status = 0` (contratada, pausada ou fechada não aparece).
 
 **Serviços externos**
 - **OpenAI (Responses API)**: análise do currículo (Luna) e geração do dossiê. Variáveis `OPENAI_API_KEY`, `OPENAI_API_URL`, `LUNA_MODEL` e `LUNA_TIMEOUT_MS`. As chamadas usam `store: false`.
@@ -96,6 +96,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
   - se entrar, fica na sua faixa: **alta no topo, média no meio, baixa no fim**. Dentro de cada faixa vale a ordem normal: distância na busca rápida; na busca inteligente, score (e distância no empate) dentro de "Avaliadas", e a ordem do backend em "Sem avaliação" e "Ainda não analisadas". Uma baixa com score alto continua abaixo das médias;
   - como a lista do backend já começa pelas altas, o primeiro lote mandado ao JEV (`proximoLote`) também começa por elas, e as baixas ficam para os últimos lotes;
   - o cartão mostra o selo "Prioridade alta" (vermelho) ou "Prioridade baixa" (cinza, discreto). Média não tem selo.
+- O cartão mostra o código da vaga ao lado do cargo ("Código RSE-1730"), vindo de `dna_work.vaga.codigo` (campo `codigo` de `VagaProxima`; vazio se a vaga não tem código).
 - **Home office** (`tipo_trabalho = "remoto"`): ganha linha própria e o trecho "home office" sai do horário (`semHomeOffice`).
 - **Salário**: zero ou vazio vira "salário a combinar". `beneficios` preenchido acrescenta "+ benefícios" ao texto.
 - **Horário do espelho** (`horarioDoEspelho`, triagem.service.ts:68): se `horario` tem `texto=…`, usa esse texto. Senão, monta a grade a partir de `1=HH:MM-HH:MM;2=…` (1 = domingo … 7 = sábado) com `textoDoHorario`.
@@ -103,7 +104,7 @@ O menu fica em `frontend/src/components/shell.tsx` (`triagemLinks`, linhas 16-19
   - Por quê (2026-11-13): AwesomeAPI e BrasilAPI erram o ponto de vários CEPs. Para 04854-410 (Jardim Azano I), as duas deram um ponto perto do centro, a 26–27 km, e a Triagem mostrou vagas da Barra Funda "a 1,2 km". Em 10 CEPs reais, a BrasilAPI errou de 2,5 a 27 km em 9 e a AwesomeAPI errou em 2.
 - **Mesmo CEP = 0 km** (`distanciaDaVaga`): vaga com `cep` igual ao CEP pesquisado fica a 0 km, mesmo sem coordenada. O ponto da pessoa é o centro do CEP (AwesomeAPI/BrasilAPI) e o da empresa é o endereço completo (Google); para o mesmo endereço os dois chegam a divergir mais de 1 km.
 - **Vaga com endereço próprio** (2026-12-08): a vaga aberta pelo cadastro público num local que não é o do CNPJ grava esse local em `dna_work.vaga_endereco` (ligado pelo `comparador`). Conta como endereço próprio quando o CEP dele tem 8 dígitos e é **diferente** do CEP da empresa. Nesse caso:
-  - `public.vaga` recebe o CEP e a coordenada do endereço da vaga (`sincronizarEnderecoDasVagas`, no passo 2b do sync de vagas, que roda antes de cada busca). A distância passa a sair desse local, e o n8n, que lê `public.vaga`, também vê o local certo;
+  - `public.vaga` recebe o CEP e a coordenada do endereço da vaga (`sincronizarEnderecoDasVagas`, no passo 2b da gravação de `public.vaga`, que roda a cada vaga aberta ou reaberta). A distância passa a sair desse local, e o n8n, que lê `public.vaga`, também vê o local certo;
   - o cartão mostra o bairro/cidade e a rua da vaga (`localDoCartao`), não os da empresa;
   - `sincronizarEnderecoEmpresas` não toca nessa vaga (`vagaSegueEmpresaSql`): antes ela voltava para o endereço da empresa a cada busca.
   - Caso de origem: Operador de Telemarketing da Telebank (código Pmxdnwxcd), empresa na Barra Funda e vaga na Rua da Consolação.

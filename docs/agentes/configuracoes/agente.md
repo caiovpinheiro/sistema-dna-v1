@@ -1,6 +1,6 @@
 # Agente — Configurações
 
-> Última revisão: 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-30 (Assistente IA: remover integração confirma em modal da página); 2026-11-30 (Acessos: marcar/desmarcar administrador; Assistente IA: vínculo com o CRM); DNA AI: aba Assistente IA e página "DNA AI" no catálogo
+> Última revisão: 2026-12-11 (sync manual: public.vaga agora é gravada na hora; a rota só confere tudo); 2026-11-30 (confirmações em modal da página, sem window.confirm); 2026-11-30 (Assistente IA: remover integração confirma em modal da página); 2026-11-30 (Acessos: marcar/desmarcar administrador; Assistente IA: vínculo com o CRM); DNA AI: aba Assistente IA e página "DNA AI" no catálogo
 
 ## Para que serve
 
@@ -40,7 +40,7 @@ Backend
 | POST | `/api/v1/configuracoes/usuarios` | Cria usuário ativo com senha e páginas; devolve o painel + `criado` (id) | `AcessoService.criar` |
 | PATCH | `/api/v1/configuracoes/usuarios/:id` | Salva `ativo`, `paginas` e `senha` opcional | `AcessoService.salvar` |
 | DELETE | `/api/v1/configuracoes/usuarios/:id` | Apaga o usuário e as páginas | `AcessoService.apagar` |
-| POST | `/api/v1/configuracoes/sync?dry=1` | Dispara o sync de vagas abertas (só Postgres), cargos e Notion manualmente. O agendado está desligado (só com `NOTION_SYNC_AGENDA=1`) | `SyncCicloService.executar` — **não é usado por esta tela** (não encontrei chamada no frontend) |
+| POST | `/api/v1/configuracoes/sync?dry=1` | Dispara manualmente a conferência de todas as vagas em `public.vaga` (só Postgres), cargos e Notion. No dia a dia, `public.vaga` é gravada na hora por quem mexe na vaga. O agendado está desligado (só com `NOTION_SYNC_AGENDA=1`) | `SyncCicloService.executar` — **não é usado por esta tela** (não encontrei chamada no frontend) |
 
 Todas as respostas de escrita devolvem o painel inteiro (mesmo formato do GET).
 

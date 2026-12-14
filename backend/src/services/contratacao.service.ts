@@ -101,6 +101,20 @@ export class ContratacaoService {
     private readonly processos: ProcessoService,
   ) {}
 
+  /** Grava public.vaga na hora para estas vagas (definido em app.ts): a vaga preenchida sai, a que reabriu entra. */
+  espelharVagas: ((ids: string[]) => Promise<unknown>) | null = null;
+
+  private async espelhar(ids: Array<string | null | undefined>) {
+    const lista = ids.filter((id): id is string => Boolean(id));
+    if (this.espelharVagas && lista.length) await this.espelharVagas(lista);
+  }
+
+  /** Para quem chamou desfazerNo, depois do COMMIT: a vaga da contratação volta para public.vaga se reabriu. */
+  async espelharVagaDa(id: number) {
+    const contratacao = await this.repo.findById(this.db, id);
+    await this.espelhar([contratacao?.id_vaga]);
+  }
+
   private ensureReady() {
     if (this.capabilities.missing.length) throw migrationRequired(this.capabilities.missing);
   }
@@ -251,6 +265,8 @@ export class ContratacaoService {
         [idempotencyKey, JSON.stringify(body)],
       );
       await client.query("COMMIT");
+      // Última posição preenchida: a vaga sai de public.vaga (triagem e n8n) na hora.
+      if (depois >= capacidade) await this.espelhar([vaga.id_vaga]);
       return { statusCode: 201, body };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -478,6 +494,8 @@ export class ContratacaoService {
       }
       const saved = await this.repo.findById(client, id);
       await client.query("COMMIT");
+      // A nova pode ter lotado (sai de public.vaga) e a antiga pode ter reaberto (entra).
+      await this.espelhar([nova.id_vaga, current.id_vaga]);
       return this.present(saved!);
     } catch (error) {
       await client.query("ROLLBACK");

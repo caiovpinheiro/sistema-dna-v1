@@ -1,6 +1,6 @@
 # Agente — Grupos (Grupos, Empresas e Vagas)
 
-> Última revisão: 2026-12-09 (vaga e modelo: "Texto do horário" editável, gravado em `texto_carga` da vaga e em `vaga_repetida.texto_horario` do modelo); 2026-11-28 (abrir vaga: localização e CEP da empresa na busca e abaixo do campo Empresa)
+> Última revisão: 2026-12-11 (abrir vaga traz a empresa que só estava no cadastro/portal para public.empresa e reativa a inativa); 2026-12-09 (vaga e modelo: "Texto do horário" editável, gravado em `texto_carga` da vaga e em `vaga_repetida.texto_horario` do modelo); 2026-11-28 (abrir vaga: localização e CEP da empresa na busca e abaixo do campo Empresa)
 
 ## Para que serve
 
@@ -105,14 +105,15 @@ Serviços externos:
   - CEP, logradouro, bairro, cidade e UF obrigatórios; número e complemento opcionais; e-mail ou telefone.
   - Gravação numa transação só do Postgres (`public.empresa` + `dna_work.empresa` via `gravarEmpresaNoCadastro`): se algo falhar, nada fica gravado.
 - **Vaga** (`criarVaga`, `cadastro.service.ts:594`):
-  - A empresa tem que estar em `public.empresa` (422 `EMPRESA_FORA_DA_TELA`), ou seja, cadastrada por esta tela (ou sincronizada para lá).
+  - Empresa que está em `dna_work.empresa` mas não em `public.empresa` (ex.: só existe no portal) entra em `public.empresa` na hora (`trazerEmpresaDoCadastro`): endereço e coordenada do cadastro (sem coordenada, Google), grupo da matriz, do mesmo e-mail/telefone ou um grupo novo com o nome dela. Sem CNPJ → 422 `EMPRESA_SEM_CNPJ`; CNPJ já em outra empresa do interno → 409 `CNPJ_EM_OUTRA_EMPRESA`; fora até de `dna_work.empresa` → 422 `EMPRESA_FORA_DA_TELA`.
+  - Empresa inativa em `dna_work.empresa` volta a ativa (`status = 1`) ao abrir vaga.
   - Cargo: exatamente um entre `cargo_id` (da lista) e `novo_cargo` (`regrasDaVaga`). `novo_cargo` com chave já existente reaproveita o cargo existente e seus textos (`reaproveitado: true`, a tela avisa). A vaga sempre recebe nome, descrição e requisitos do cargo.
   - Estágio só carga 20/30; CLT só 40/44. `idade_ate` obrigatória e ≥ `idade`; idades 14–80; quantidade 1–20.
   - Cada posição vira uma linha (mesmo `codigo` no formato `AAA-0000`, mesmo `comparador` derivado do timestamp, mesmo `vaga_id` do lote). Depois, `reagruparVagaIds` recalcula `vaga_id` em `public.vaga` para juntar vagas iguais da mesma empresa (erro aí é ignorado; o sync corrige depois).
   - Horários: dias úteis sem horário usam entrada/saída base; sábado/domingo sem horário ficam vazios; folga e qualquer dia vazio são gravados como `"0"` nas colunas do legado. Texto da carga: "HH:MM às HH:MM" ou, com escala/folga em dia útil, o texto por dia (`textoDaVaga`). Coluna legada de domingo se chama `domindo_*`.
   - Mesma estratégia de gravação dupla da empresa; falha após o Postgres → `apagarVagaPostgres` remove o que foi gravado.
 - **Aceita ensino médio** (só estágio, obrigatório em `vagaCadastroSchema`; aceita `"sim"`/`"nao"` ou booleano): "sim" grava `escolaridade = '31'` (código de "Ensino médio" em `dna_work.flex`) no Lightsail, em `public.vaga` e em `dna_work.vaga`; "não" ou CLT deixam `escolaridade` vazia. É o mesmo código que o termo e a rescisão de ensino médio (`termo.service.ts`) e a triagem leem. Não entra no modelo global.
-- **Portal das empresas** (`POST /api/v1/servico/vagas`): usa exatamente o mesmo `criarVaga`, então a vaga aparece em Vagas, na triagem e no Lightsail como uma vaga aberta aqui. A empresa precisa estar em `public.empresa` (senão 422 `EMPRESA_FORA_DA_TELA`, e o portal grava só em `dna_work.vaga`).
+- **Portal das empresas** (`POST /api/v1/servico/vagas`): usa exatamente o mesmo `criarVaga`, então a vaga aparece em Vagas, na triagem e no Lightsail como uma vaga aberta aqui. Empresa do portal que ainda não estava aqui entra na hora, e a inativa volta a ativa. O portal não grava mais vaga só em `dna_work.vaga`: sem o interno, a vaga não abre.
 - **Modelo global** (`criarModelo`/`editarModelo`, `cadastro.service.ts:1008`): um por cargo (comparado pela `chaveCargo`) e modalidade; repetido → 409 `MODELO_JA_EXISTE`. Grava só em `public.vaga_repetida`, sempre com o horário em texto por dia (`textoDoModelo`). Apagar modelo não mexe nas vagas já abertas.
 - **Formulário (frontend)**:
   - Trocar tipo volta a carga para 30 (estágio) ou 40 (CLT). Mudar entrada/saída/carga preenche os dias fixos a partir de segunda até cobrir a carga, sem sobrescrever dia editado à mão (`preencherDias`).

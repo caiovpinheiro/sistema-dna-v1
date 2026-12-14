@@ -194,18 +194,36 @@ export class VagasAbertasSyncService {
     return this.alinhando;
   }
 
-  async executar(dry: boolean, slot: string): Promise<ResultadoAbertas> {
-    const resultado: ResultadoAbertas = { dry, lidas: 0, novas: 0, jaExistiam: 0, fora: 0, erros: 0, pendentes: [], inseridas: [], apagadas: [], atualizadas: [], reagrupadas: [], enderecos: [] };
-    // 0) Endereço da ficha que mudou volta para public.empresa e public.vaga, antes de copiar vagas novas com a coordenada da empresa.
+  /**
+   * Grava em public.vaga, na hora, só estas vagas: entra a aberta que não está lá, sai a que fechou, alinha a que mudou.
+   * É chamado por quem abre, reabre, fecha ou contrata vaga (interno e portal das empresas), no lugar da cópia periódica.
+   */
+  espelhar(ids: string[], origem: string): Promise<ResultadoAbertas> {
+    const lista = [...new Set(ids.filter(Boolean))];
+    return this.executar(false, origem, lista);
+  }
+
+  /** Só o endereço das empresas (ficha que mudou volta para public.empresa e public.vaga). Roda no ciclo agendado. */
+  async enderecos(slot: string, dry = false) {
     try {
-      resultado.enderecos = await sincronizarEnderecoEmpresas(this.db, this.config.GOOGLE_MAPS_API_KEY, this.log, { dry });
+      return await sincronizarEnderecoEmpresas(this.db, this.config.GOOGLE_MAPS_API_KEY, this.log, { dry });
     } catch (error) {
-      resultado.erros += 1;
       this.log.error({ slot, erro: error instanceof Error ? error.message : String(error) }, "sync vagas: falha ao conferir o endereço das empresas");
+      return [];
     }
+  }
+
+  /** Sem `ids`, confere todas as vagas (rota manual de Configurações). Com `ids`, só essas. */
+  async executar(dry: boolean, slot: string, ids?: string[]): Promise<ResultadoAbertas> {
+    const resultado: ResultadoAbertas = { dry, lidas: 0, novas: 0, jaExistiam: 0, fora: 0, erros: 0, pendentes: [], inseridas: [], apagadas: [], atualizadas: [], reagrupadas: [], enderecos: [] };
+    if (ids && !ids.length) return resultado;
+    // 0) Endereço da ficha que mudou volta para public.empresa e public.vaga, antes de copiar vagas novas com a coordenada da empresa.
+    if (!ids) resultado.enderecos = await this.enderecos(slot, dry);
 
     const [postgres, empresas] = await Promise.all([
-      this.db.query<Espelho>("SELECT id::text AS id, vaga_id::text AS vaga_id FROM public.vaga").then((r) => r.rows),
+      (ids
+        ? this.db.query<Espelho>("SELECT id::text AS id, vaga_id::text AS vaga_id FROM public.vaga WHERE id::text = ANY($1)", [ids])
+        : this.db.query<Espelho>("SELECT id::text AS id, vaga_id::text AS vaga_id FROM public.vaga")).then((r) => r.rows),
       this.db.query<EmpresaNova>(
         "SELECT id::text AS id, grupo_id::text AS grupo_id, cep, latitude, longitude FROM public.empresa",
       ).then((r) => r.rows),
@@ -221,7 +239,8 @@ export class VagasAbertasSyncService {
       FROM dna_work.vaga v
       INNER JOIN dna_work.empresa e ON e.id_empresa = v.id_empresa
       WHERE e.sede::text = '10' AND v.status::text = '0' AND v.tipo_vaga::text IN ('1', '2', '4')
-    `);
+        AND ($1::text[] IS NULL OR v.id_vaga::text = ANY($1::text[]))
+    `, [ids ?? null]);
     resultado.lidas = abertas.length;
     const pendentes = new Map<string, EmpresaPendenteSync>();
     const novas: VagaLightsail[] = [];
@@ -274,11 +293,11 @@ export class VagasAbertasSyncService {
     }
 
     // 2) Apagar as fechadas (só a linha de public.vaga).
-    const ids = [...noSistema.keys()];
-    if (ids.length) {
+    const presentes = [...noSistema.keys()];
+    if (presentes.length) {
       const { rows: status } = await this.db.query<{ id_vaga: string; status: unknown }>(
         "SELECT id_vaga::text AS id_vaga, status FROM dna_work.vaga WHERE id_vaga::text = ANY($1)",
-        [ids],
+        [presentes],
       );
       for (const row of status) {
         const valor = row.status == null || String(row.status).trim() === "" ? Number.NaN : Number(row.status);

@@ -24,6 +24,7 @@ process.env.CORS_ORIGIN = "http://localhost:5173";
 process.env.COOKIE_SECURE = "false";
 process.env.VAGA_STATUS_BLOQUEADAS = "2";
 process.env.NODE_ENV = "test";
+process.env.SERVICE_TOKEN = "token-servico-teste-escopo";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "dnawork-pg-"));
@@ -677,4 +678,64 @@ test("o administrador do ambiente vira usuário do painel (linha espelho) e pode
   // O administrador continua protegido contra exclusão.
   const apagar = await call("DELETE", `/api/v1/configuracoes/usuarios/${antes.rows[0].id}`);
   assert.ok([409, 404].includes(apagar.statusCode), String(apagar.statusCode));
+});
+
+test("portal abre vaga de empresa fora do interno e inativa: empresa entra e fica ativa, vaga vai para public.vaga na hora e sai ao fechar", async () => {
+  const idEmpresa = "7b0c9e2a-1d3f-4a5b-9c8d-0e1f2a3b4c5d";
+  // Tabelas do sistema antigo que a abertura de vaga grava e que o esquema de teste não traz.
+  const tabelas: Record<string, string[]> = {
+    etapa_vaga: ["id_vaga", "avalia_comportamental", "avalia_cultural", "avalia_escolar", "avalia_tecnico", "avalia_basico", "avalia_cargo", "entrevista_agente", "entrevista_agente_tipo", "entrevista_empresa", "entrevista_empresa_tipo", "contratacao", "convocacao_automatica"],
+    log_diversos: ["usuario", "id_empresa", "id_vaga", "acao", "data"],
+    vaga_valores: ["comparador", "cobra_selecao", "tipo_selecao", "valor_selecao", "cobra_recorrente", "tipo_recorrente", "valor_recorrente", "pro_rata", "cobra_comissao", "tipo_comissao", "valor_comissao", "treinamento", "tipo_treinamento", "valor_treinamento"],
+    vaga_endereco: ["comparador", "logradouro", "numero", "complemento", "bairro", "cidade", "uf", "cep", "empresa"],
+    beneficio: ["id", "beneficios"],
+    beneficio_vaga: ["id_vaga", "id_beneficio", "valor", "tipo"],
+  };
+  for (const [tabela, colunas] of Object.entries(tabelas)) {
+    await db.query(`CREATE TABLE IF NOT EXISTS dna_work.${tabela} (${colunas.map((coluna) => `${coluna} text`).join(", ")})`);
+    for (const coluna of colunas) await db.query(`ALTER TABLE dna_work.${tabela} ADD COLUMN IF NOT EXISTS ${coluna} text`);
+  }
+  await db.query(
+    `INSERT INTO dna_work.empresa (id_empresa, razao_social, nome_fantasia, cnpj, email, telefone, cep, logradouro, numero, bairro, cidade, uf, status, sede, matriz, lat, lng)
+     VALUES ($1, 'Portal Teste Ltda', 'Portal Teste', $2, 'portal@example.com', '1133334444', '01001000', 'Praça da Sé', '1', 'Sé', 'São Paulo', 'SP', 0, 10, $1, '-23.5505', '-46.6333')`,
+    [idEmpresa, cnpj(77)],
+  );
+  const servico = { "x-service-token": process.env.SERVICE_TOKEN! };
+  const aberta = await call("POST", "/api/v1/servico/vagas", {
+    empresa_id: idEmpresa, tipo: "clt", quantidade: 2, carga_horaria: "44", salario: "1800,00", sexo: "I", idade: 18, idade_ate: 40,
+    novo_cargo: { nome: "Operador de Caixa Portal", descricao: "Atender clientes no caixa.", requisitos: "Ensino médio." },
+    atividades: "Atender clientes no caixa.", horario_entrada: "09:00", horario_saida: "18:00", folga: ["sab", "domingo"], usuario: "teste",
+  }, servico);
+  assert.equal(aberta.statusCode, 201, aberta.body);
+  const { ids, codigo } = aberta.json().data as { ids: string[]; codigo: string };
+  assert.match(codigo, /^[A-Z]{3}-\d{4}$/);
+  // A empresa passou a estar no interno, com a coordenada do cadastro, e voltou a ficar ativa.
+  const empresa = await db.query("SELECT latitude, longitude, grupo_id FROM public.empresa WHERE id::text = $1", [idEmpresa]);
+  assert.equal(empresa.rowCount, 1);
+  assert.equal(Number(empresa.rows[0].latitude), -23.5505);
+  assert.ok(empresa.rows[0].grupo_id);
+  assert.equal((await db.query("SELECT status FROM dna_work.empresa WHERE id_empresa = $1", [idEmpresa])).rows[0].status, 1);
+  // As duas posições estão em public.vaga na hora e o n8n acha a vaga pelo código.
+  assert.equal((await db.query("SELECT 1 FROM public.vaga WHERE id::text = ANY($1)", [ids])).rowCount, 2);
+  const peloCodigo = await db.query(
+    "SELECT v.id FROM public.vaga v JOIN dna_work.vaga dv ON dv.id_vaga = v.id::text WHERE upper(trim(dv.codigo)) = $1",
+    [codigo],
+  );
+  assert.equal(peloCodigo.rowCount, 2);
+
+  // Fechar pelo interno tira a posição de public.vaga na hora; reabrir põe de volta.
+  const fechada = await call("PATCH", `/api/v1/vagas/${ids[0]}`, { situacao: "fechada" });
+  assert.equal(fechada.statusCode, 200, fechada.body);
+  assert.equal((await db.query("SELECT 1 FROM public.vaga WHERE id::text = $1", [ids[0]])).rowCount, 0);
+  const reaberta = await call("PATCH", `/api/v1/vagas/${ids[0]}`, { situacao: "aberta" });
+  assert.equal(reaberta.statusCode, 200, reaberta.body);
+  assert.equal((await db.query("SELECT 1 FROM public.vaga WHERE id::text = $1", [ids[0]])).rowCount, 1);
+
+  // Mudança feita direto no cadastro (ex.: o portal cancela): a rota de serviço tira de public.vaga.
+  await db.query("UPDATE dna_work.vaga SET status = 6 WHERE id_vaga = $1", [ids[1]]);
+  const espelho = await call("POST", "/api/v1/servico/vagas/espelhar", { ids: [ids[1]] }, servico);
+  assert.equal(espelho.statusCode, 200, espelho.body);
+  assert.deepEqual(espelho.json().data.apagadas, [ids[1]]);
+  assert.equal((await db.query("SELECT 1 FROM public.vaga WHERE id::text = $1", [ids[1]])).rowCount, 0);
+  assert.equal((await call("POST", "/api/v1/servico/vagas/espelhar", { ids: [ids[1]] })).statusCode, 401);
 });

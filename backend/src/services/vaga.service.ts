@@ -47,8 +47,8 @@ export class VagaService {
     private readonly empresas: EmpresaRepository,
     private readonly config: AppConfig,
     private readonly capabilities: SchemaCapabilities,
-    /** Alinha public.vaga (triagem) às vagas abertas depois que a situação muda. */
-    private readonly alinharTriagem: (() => Promise<unknown>) | null = null,
+    /** Grava public.vaga na hora para estas vagas (entra a aberta, sai a fechada). */
+    private readonly espelharVagas: ((ids: string[]) => Promise<unknown>) | null = null,
   ) {}
 
   private ensureCapacityColumn() {
@@ -81,6 +81,8 @@ export class VagaService {
     } finally {
       client.release();
     }
+    // Vaga aberta entra em public.vaga (triagem e n8n) na hora.
+    if (this.espelharVagas) await this.espelharVagas([id]);
     return presentVaga((await this.repo.findById(this.db, id))!);
   }
 
@@ -111,10 +113,9 @@ export class VagaService {
     await this.alinharEspelho(id, espelhar.campos, espelhar.grade);
     if (input.beneficios !== undefined) await this.salvarBeneficios(id, input.beneficios);
     // Detalhe diferente, vaga_id diferente: a vaga editada sai do grupo das repetidas (ou entra no grupo igual).
-    // Se falhar aqui, o sync de vagas abertas recalcula no próximo ciclo.
     await reagruparVagaIds(this.db).catch(() => undefined);
-    // Abriu ou fechou: entra ou sai da triagem na hora. Falha aqui não desfaz a edição; a busca da triagem alinha de novo.
-    if (dados.status !== undefined && this.alinharTriagem) await this.alinharTriagem().catch(() => undefined);
+    // Abriu ou fechou: entra ou sai de public.vaga (triagem e n8n) na hora.
+    if (dados.status !== undefined && this.espelharVagas) await this.espelharVagas([id]);
     return presentVaga((await this.repo.findById(this.db, id))!);
   }
 

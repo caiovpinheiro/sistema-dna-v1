@@ -633,8 +633,9 @@ export class CadastroService {
        FROM public.empresa WHERE id::text = $1`,
       [input.empresa_id],
     );
-    const empresa = empresas.rows[0];
-    if (!empresa) throw new AppError(422, "EMPRESA_FORA_DA_TELA", "A vaga só abre para uma empresa cadastrada nesta tela.");
+    // Empresa que abre vaga (ex.: pelo portal) tem cadastro: se ainda não está nesta tela, entra agora; se está inativa, volta a ativa.
+    const empresa = empresas.rows[0] ?? await this.trazerEmpresaDoCadastro(input.empresa_id);
+    await this.db.query("UPDATE dna_work.empresa SET status = 1 WHERE id_empresa::text = $1 AND status IS DISTINCT FROM 1", [input.empresa_id]);
 
     // Cargo da lista ou cargo novo: a vaga recebe o nome padronizado, a descrição e os requisitos do cargo.
     const { cargo, reaproveitado: cargoReaproveitado } = input.cargo_id
@@ -852,6 +853,88 @@ export class CadastroService {
        VALUES ($1, 'TCE', 0, 0, 0, 0, 0), ($1, 'Convenio', 0, 0, 0, 0, 0)`,
       [payload.id],
     );
+  }
+
+  /**
+   * Empresa que está no cadastro (dna_work.empresa, ex.: entrou pelo portal das empresas) mas não nesta tela (public.empresa):
+   * entra em public.empresa com o endereço e a coordenada do cadastro (sem coordenada, pelo Google) e no grupo da matriz,
+   * no grupo de mesmo e-mail ou telefone, ou num grupo novo com o nome dela. Sem cadastro nenhum, a vaga não abre.
+   */
+  private async trazerEmpresaDoCadastro(id: string): Promise<EmpresaRow> {
+    const cadastro = (await this.db.query<{
+      cnpj: string | null; razao_social: string | null; nome_fantasia: string | null; email: string | null; telefone: string | null;
+      cep: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null;
+      cidade: string | null; uf: string | null; lat: string | null; lng: string | null; matriz: string | null;
+    }>(
+      `SELECT cnpj, razao_social, nome_fantasia, email, telefone, cep, logradouro, numero, complemento, bairro, cidade, uf,
+              lat::text AS lat, lng::text AS lng, matriz::text AS matriz
+       FROM dna_work.empresa WHERE id_empresa::text = $1`,
+      [id],
+    )).rows[0];
+    if (!cadastro) throw new AppError(422, "EMPRESA_FORA_DA_TELA", "A vaga só abre para uma empresa cadastrada.");
+    const cnpj = (cadastro.cnpj ?? "").replace(/\D/g, "");
+    if (!cnpj) throw new AppError(422, "EMPRESA_SEM_CNPJ", "A empresa não tem CNPJ no cadastro. Cadastre a empresa no interno antes de abrir a vaga.");
+    const mesmoCnpj = (await this.db.query<{ id: string }>(
+      "SELECT id::text AS id FROM public.empresa WHERE regexp_replace(cnpj, '\\D', '', 'g') = $1 LIMIT 1",
+      [cnpj],
+    )).rows[0];
+    if (mesmoCnpj) {
+      throw new AppError(409, "CNPJ_EM_OUTRA_EMPRESA", "O CNPJ desta empresa já está em outra empresa do interno. Nada foi gravado.", { id_empresa: mesmoCnpj.id });
+    }
+    const nome = (cadastro.nome_fantasia || cadastro.razao_social || "").trim();
+    const cep = (cadastro.cep ?? "").replace(/\D/g, "");
+    const lat = Number(String(cadastro.lat ?? "").replace(",", "."));
+    const lng = Number(String(cadastro.lng ?? "").replace(",", "."));
+    const temPonto = Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0 && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    const ponto = temPonto ? { lat, lng } : await this.geocode(cep, cadastro);
+    const local = cadastro.bairro || cadastro.cidade ? localDe(cadastro.bairro ?? "", cadastro.cidade ?? "", cadastro.uf ?? "") : null;
+    const email = (cadastro.email ?? "").trim().toLowerCase();
+    const telefone = (cadastro.telefone ?? "").replace(/\D/g, "");
+
+    const pg = await this.db.connect();
+    try {
+      await pg.query("BEGIN");
+      await pg.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`empresa-interno-${id}`]);
+      const ja = await pg.query("SELECT 1 FROM public.empresa WHERE id::text = $1", [id]);
+      if (!ja.rowCount) {
+        const grupo = (await pg.query<{ id: string }>(
+          `SELECT grupo_id::text AS id FROM public.empresa WHERE id::text = $1 AND $1 <> $2
+           UNION ALL
+           SELECT id::text FROM public.grupo
+            WHERE ($3 <> '' AND lower(btrim(coalesce(email, ''))) = $3)
+               OR ($4 <> '' AND regexp_replace(coalesce(telefone, ''), '\\D', '', 'g') = $4)
+           LIMIT 1`,
+          [cadastro.matriz ?? "", id, email, telefone],
+        )).rows[0]?.id ?? randomUUID();
+        await pg.query(
+          "INSERT INTO public.grupo (id, nome, email, telefone) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+          [grupo, nome || "Empresa", email || null, telefone || null],
+        );
+        await pg.query(
+          `INSERT INTO public.empresa (
+            id, grupo_id, cnpj, razao_social, nome_fantasia, email, telefone, cep, logradouro, numero, complemento, latitude, longitude, local
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+          [
+            id, grupo, cnpj, cadastro.razao_social || nome, nome, cadastro.email, cadastro.telefone, cep || null,
+            cadastro.logradouro, cadastro.numero, cadastro.complemento, ponto.lat, ponto.lng, local,
+          ],
+        );
+      }
+      await pg.query("COMMIT");
+    } catch (error) {
+      await pg.query("ROLLBACK").catch(() => undefined);
+      if (error instanceof AppError) throw error;
+      throw this.falhaGravacao(error, "Não foi possível passar a empresa para o interno. Nada foi gravado.");
+    } finally {
+      pg.release();
+    }
+    const { rows } = await this.db.query<EmpresaRow>(
+      `SELECT id::text AS id, grupo_id::text AS grupo_id, cep, latitude, longitude, logradouro, numero, complemento, local,
+              cnpj, razao_social, nome_fantasia, email, telefone
+       FROM public.empresa WHERE id::text = $1`,
+      [id],
+    );
+    return rows[0];
   }
 
   private async enderecoDaEmpresa(id: string) {

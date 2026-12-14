@@ -263,6 +263,7 @@ export class TceService {
       await client.query("BEGIN");
       await this.contratacoes.desfazerNo(client, idContratacao, "O TCE não foi gravado; contratação lançada por ele desfeita.");
       await client.query("COMMIT");
+      await this.contratacoes.espelharVagaDa(idContratacao).catch(() => undefined);
     } catch {
       await client.query("ROLLBACK").catch(() => undefined);
     } finally {
@@ -728,6 +729,8 @@ export class TceService {
     } finally {
       client.release();
     }
+    // A vaga que reabriu volta para public.vaga (triagem e n8n) na hora.
+    if (contratacao && this.contratacoes) await this.contratacoes.espelharVagaDa(contratacao.id_contratacao).catch(() => undefined);
     return { ...await this.termos.get(id), contratacao_desfeita: contratacao?.id_contratacao ?? null };
   }
 

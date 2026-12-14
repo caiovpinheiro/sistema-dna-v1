@@ -20,6 +20,8 @@ export type BuscaTriagem = {
 
 export type VagaProxima = {
   id: string;
+  /** Código da vaga no cadastro (dna_work.vaga.codigo, ex.: RSE-1730); vazio se a vaga não tem. */
+  codigo: string;
   title: string;
   company: string;
   location: string;
@@ -43,6 +45,7 @@ export type EmpresaPendente = { nome: string; cnpj: string; vagas: number };
 
 type VagaPostgres = {
   id: string;
+  codigo: string | null;
   vaga_id: string | null;
   tipo_vaga: number | null;
   cargo: string | null;
@@ -210,7 +213,7 @@ export class TriagemService {
     const { rows } = await this.db.query<VagaPostgres>(
       `SELECT v.id::text AS id, v.vaga_id::text AS vaga_id, v.tipo_vaga, v.cargo, v.salario, v.beneficios, v.sexo, v.idade, v.idade_ate,
               v.horario, v.tipo_trabalho, v.cep, v.latitude, v.longitude, e.nome_fantasia, e.local,
-              e.logradouro, e.numero, e.complemento, e.cep AS empresa_cep, dv.prioridade,
+              e.logradouro, e.numero, e.complemento, e.cep AS empresa_cep, dv.prioridade, dv.codigo,
               en.logradouro AS vaga_logradouro, en.numero AS vaga_numero, en.complemento AS vaga_complemento,
               en.bairro AS vaga_bairro, en.cidade AS vaga_cidade, en.uf AS vaga_uf, en.cep AS vaga_cep
        FROM public.vaga v
@@ -292,6 +295,7 @@ export class TriagemService {
       const horario = homeOffice ? semHomeOffice(horarioDoEspelho(vaga.horario)) : horarioDoEspelho(vaga.horario);
       candidatas.push({
         id: vaga.id,
+        codigo: String(vaga.codigo ?? "").trim().toUpperCase(),
         grupo: vaga.vaga_id || vaga.id,
         title: vaga.cargo?.trim() || "Vaga",
         company: vaga.nome_fantasia?.trim() || "",

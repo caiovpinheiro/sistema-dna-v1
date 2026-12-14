@@ -24,12 +24,9 @@ export class SyncCicloService {
 
   private async ciclo(dry: boolean, slot: string): Promise<ResultadoCiclo> {
     const resultado: ResultadoCiclo = { slot, abertas: null, cargos: null, notion: null };
-    try {
-      resultado.abertas = await this.abertas.executar(dry, slot);
-    } catch (error) {
-      // Falha na cópia não impede o Notion de rodar nas vagas que já estão no sistema.
-      this.log.error({ slot, erro: error instanceof Error ? error.message : String(error) }, "sync vagas: passo de cópia falhou");
-    }
+    // A cópia periódica das vagas abertas para public.vaga foi desligada: quem abre, reabre, fecha ou contrata vaga grava
+    // public.vaga na hora (VagasAbertasSyncService.espelhar). O ciclo só leva o endereço das empresas que mudou.
+    await this.abertas.enderecos(slot, dry);
     try {
       resultado.cargos = await this.cargos.executar(dry, slot);
     } catch (error) {
