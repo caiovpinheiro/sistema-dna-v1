@@ -25,6 +25,19 @@ const tituloDe = (texto: string) => {
 };
 const rotuloDe = (nome: string) => `Consultando ${nome.replace(/^[a-z0-9]+__/, "").replace(/_/g, " ")}`;
 
+/** Motivo legível de uma resposta que terminou com erro, a partir do código gravado em ai_mensagem.erro_codigo. */
+export function mensagemDoErro(codigo: unknown): string {
+  const c = typeof codigo === "string" ? codigo : "";
+  const textos: Record<string, string> = {
+    TIMEOUT: "A resposta demorou demais e foi encerrada. Tente uma pergunta mais curta ou mais específica.",
+    OPENAI_INDISPONIVEL: "O serviço de IA estava indisponível. Tente de novo em instantes.",
+    LIMITE_OPENAI: "O serviço de IA atingiu o limite de uso. Tente de novo em instantes.",
+    DNA_AI_INDISPONIVEL: "A conexão com o DNA AI caiu. Tente de novo.",
+    INTERNO: "Erro interno ao gerar a resposta.",
+  };
+  return textos[c] ?? (c ? `Não foi possível concluir esta resposta (código ${c}).` : "Não foi possível concluir esta resposta.");
+}
+
 export class AssistenteService {
   constructor(private readonly deps: Deps) {}
 
@@ -200,7 +213,7 @@ export class AssistenteService {
   async mensagens(usuarioId: string, id: string, antes: string | undefined, limite: number) {
     const conversa = await this.conversaVisivel(usuarioId, id);
     const { rows } = await this.deps.db.query(
-      `SELECT id::text AS id, papel, conteudo, estado, ferramentas, feedback, criado_em FROM dna_work.ai_mensagem
+      `SELECT id::text AS id, papel, conteudo, estado, ferramentas, feedback, erro_codigo, criado_em FROM dna_work.ai_mensagem
        WHERE id_conversa = $1 AND ($2::timestamptz IS NULL OR criado_em < $2::timestamptz)
        ORDER BY criado_em DESC, papel DESC LIMIT $3`,
       [conversa.id, antes ?? null, limite + 1],
@@ -220,6 +233,8 @@ export class AssistenteService {
       // Feedback é do dono; quem só lê vê 0.
       feedback: conversa.sou_dono ? Number(r.feedback) : 0,
       anexos: anexosDe(r.id), criado_em: iso(r.criado_em),
+      // Ao reabrir a conversa, a resposta com erro mostra o motivo (o texto do stream não fica gravado).
+      ...(r.estado === "erro" ? { erro_mensagem: mensagemDoErro(r.erro_codigo) } : {}),
     }));
     return { conversa, itens, proximo: rows.length > limite ? itens[0].criado_em : null };
   }
@@ -302,10 +317,20 @@ export class AssistenteService {
     let imagensUltima: ImagemValida[] = [];
     let substituir: string | null = null;
     if (entrada.modo === "regenerar") {
+      // Resposta que deu erro não entra no histórico, mas é ela que o botão "Gerar de novo" refaz.
+      const { rows: [comErro] } = await db.query(
+        `SELECT m.id::text AS id, m.estado FROM dna_work.ai_mensagem m
+         WHERE m.id_conversa = $1 AND m.id_usuario = $2 AND m.estado <> 'gerando' ORDER BY m.criado_em DESC, m.papel ASC LIMIT 1`,
+        [conversa.id, usuario.id],
+      );
       const ultima = historico[historico.length - 1];
-      if (!ultima || ultima.papel !== "assistant") throw new AppError(409, "NADA_A_REGENERAR", "Não há resposta para regenerar.");
-      substituir = ultima.id;
-      historico = historico.slice(0, -1);
+      if (comErro?.estado === "erro") {
+        substituir = String(comErro.id);
+      } else {
+        if (!ultima || ultima.papel !== "assistant") throw new AppError(409, "NADA_A_REGENERAR", "Não há resposta para regenerar.");
+        substituir = ultima.id;
+        historico = historico.slice(0, -1);
+      }
       if (!historico.length || historico[historico.length - 1].papel !== "user") throw new AppError(409, "NADA_A_REGENERAR", "Não há pergunta para responder.");
       const pergunta = historico[historico.length - 1];
       if (pergunta.anexos > 0) {

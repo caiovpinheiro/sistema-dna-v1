@@ -11,7 +11,7 @@ import {
 // O worker é um servidor falso que confere a assinatura do contrato (docs/dna-ai/contrato.md) e simula o stream.
 
 const SEGREDO = "segredo-do-worker-de-teste-0123456789-abcdef";
-type Modo = "texto" | "lento" | "ocupado" | "integracao_falha";
+type Modo = "texto" | "lento" | "ocupado" | "integracao_falha" | "erro_timeout";
 let modo: Modo = "texto";
 const recebidos: Array<{ corpo: any; assinaturaOk: boolean; statusToken: number | null }> = [];
 let fechouConexao = false;
@@ -54,6 +54,11 @@ before(async () => {
       if (modo === "integracao_falha") sse(res, "integracao", { id: json.integracoes?.[0]?.id ?? "x", nome: "Bwipo", estado: "indisponivel", mensagem: "conexão recusada" });
       sse(res, "ferramenta", { id: "c1", integracao: interna?.id ?? "", nome: "buscar_vagas", estado: "executando" });
       sse(res, "ferramenta", { id: "c1", integracao: interna?.id ?? "", nome: "buscar_vagas", estado: "ok", duracao_ms: 12 });
+      if (modo === "erro_timeout") {
+        sse(res, "erro", { codigo: "TIMEOUT", mensagem: "A resposta demorou mais que o permitido e foi interrompida." });
+        res.end();
+        return;
+      }
       if (modo === "lento") {
         sse(res, "texto", { delta: "Parte " });
         const t = setInterval(() => sse(res, "texto", { delta: "mais " }), 50);
@@ -209,6 +214,23 @@ test("integração indisponível vira aviso e fica registrada; regenerar troca a
   const depois = (await chamar(ana.cookie, "GET", `/api/v1/assistente/conversas/${conversa.id}/mensagens`)).json.data.itens;
   assert.equal(depois.length, antes.length);
   assert.notEqual(depois.at(-1).id, antes.at(-1).id);
+});
+
+test("resposta com erro: ao reabrir mostra o motivo e \"Gerar de novo\" refaz a resposta", async () => {
+  modo = "erro_timeout";
+  const conversa = (await chamar(ana.cookie, "POST", "/api/v1/assistente/conversas", {})).json.data;
+  const r = await enviar(ana.cookie, conversa.id, "Vagas abertas da padaria, com horário");
+  assert.ok(eventos(r.texto).some((e) => e.evento === "erro"));
+  const comErro = (await chamar(ana.cookie, "GET", `/api/v1/assistente/conversas/${conversa.id}/mensagens`)).json.data.itens;
+  assert.equal(comErro.at(-1).estado, "erro");
+  assert.match(comErro.at(-1).erro_mensagem, /demorou demais/);
+  modo = "texto";
+  const regen = await chamar(ana.cookie, "POST", `/api/v1/assistente/conversas/${conversa.id}/regenerar`, { cliente_id: randomUUID() });
+  assert.equal(regen.status, 200, regen.texto);
+  const depois = (await chamar(ana.cookie, "GET", `/api/v1/assistente/conversas/${conversa.id}/mensagens`)).json.data.itens;
+  assert.equal(depois.length, comErro.length);
+  assert.equal(depois.at(-1).estado, "completa");
+  assert.equal(depois.at(-1).erro_mensagem, undefined);
 });
 
 test("interromper: a resposta parcial fica gravada como interrompida e o worker vê a conexão fechada; geração simultânea é recusada", async () => {

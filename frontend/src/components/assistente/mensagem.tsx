@@ -86,7 +86,7 @@ export function RespostaAssistente({ m, ultima, bloqueado, somenteLeitura, onReg
         ))}
         {!m.gerando && m.estado === "interrompida" ? <p className="text-xs italic text-slate-400">Resposta interrompida.</p> : null}
         {!m.gerando && m.estado === "erro" ? (
-          <p role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> {m.erroTexto || "Não foi possível concluir esta resposta."}</p>
+          <p role="alert" className="flex items-start gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700"><AlertTriangle size={13} className="mt-0.5 shrink-0" /> {m.erroTexto || m.erro_mensagem || "Não foi possível concluir esta resposta."}</p>
         ) : null}
         {!m.gerando && usadas.length ? (
           <details className="group text-xs text-slate-500">

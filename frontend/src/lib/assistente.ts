@@ -44,6 +44,8 @@ export type Mensagem = {
   criado_em: string;
   /** Imagens da pergunta (só mensagens do usuário). */
   anexos?: Anexo[];
+  /** Motivo de uma resposta com erro, vindo do histórico. */
+  erro_mensagem?: string;
 };
 export type PaginaMensagens = { itens: Mensagem[]; proximo: string | null; conversa?: InfoConversa };
 
