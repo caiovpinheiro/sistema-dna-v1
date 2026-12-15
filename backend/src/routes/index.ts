@@ -602,7 +602,8 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
     schema: { tags: ["termos"], params: z.object({ id: z.string().uuid() }) },
   }, async (request, reply) => {
     const pdf = await services.tce.lerPdf(request.params.id);
-    return reply.type("application/pdf").header("Content-Disposition", "inline").send(pdf);
+    // Sem cache: depois de "Editar dados" o mesmo endereço devolve o PDF novo.
+    return reply.type("application/pdf").header("Content-Disposition", "inline").header("Cache-Control", "no-store").send(pdf);
   });
   api.get("/api/v1/tce/:id/pdf-papel", {
     schema: { tags: ["termos"], params: z.object({ id: z.string().uuid() }) },

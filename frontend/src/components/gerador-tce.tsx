@@ -226,7 +226,7 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
         setEscolaEscolhida(dados.campos.nome_escola || "");
       }
       if (dados.concedente) {
-        setConcedente({
+        const cadastro = {
           razao_social: dados.concedente.razao_social,
           cnpj: dados.concedente.cnpj,
           endereco: dados.concedente.endereco,
@@ -235,7 +235,10 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
           estado: dados.concedente.estado,
           email: dados.concedente.email,
           representante: dados.concedente.representante,
-        });
+        };
+        // Mesma empresa já escolhida no bloco 1: mantém o que foi digitado lá (ex.: endereço da unidade) e só completa o vazio.
+        const mesmaEmpresa = Boolean(empresaId && dados.empresaId && String(dados.empresaId) === String(empresaId));
+        setConcedente((atual) => mesmaEmpresa ? manterDigitado(atual, cadastro) : cadastro);
         setEmpresaId(dados.empresaId);
         setBusca(`${dados.concedente.razao_social} · ${dados.concedente.cnpj}`);
         setAberta(false);
@@ -516,6 +519,16 @@ export function GeradorTce({ editarId }: { editarId?: string }) {
 }
 
 /** Campos principais de cada bloco, só para o andamento do painel lateral (não bloqueiam a geração). */
+/** Campo a campo: fica o que já estava preenchido na tela; o vazio é completado com o cadastro. */
+function manterDigitado<T extends Record<string, string>>(atual: T, cadastro: T): T {
+  const saida = { ...cadastro };
+  for (const chave of Object.keys(cadastro) as Array<keyof T>) {
+    const valor = atual[chave];
+    if (typeof valor === "string" && valor.trim()) saida[chave] = valor;
+  }
+  return saida;
+}
+
 const CONCEDENTE_PRINCIPAIS = ["razao_social", "cnpj", "endereco", "cep", "cidade", "estado", "email", "representante"] as const;
 const PRINCIPAIS: Record<string, string[]> = {
   candidato: ["nome", "data_nascimento", "cpf", "rg", "endereco", "cep", "cidade", "estado", "curso", "turno", "tipo_estagio"],

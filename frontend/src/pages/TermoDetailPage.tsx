@@ -58,7 +58,7 @@ function PdfPreview({ id }: { id: string }) {
   useEffect(() => {
     let objectUrl = "";
     let active = true;
-    fetch(`/api/v1/tce/${id}/pdf`, { credentials: "include" })
+    fetch(`/api/v1/tce/${id}/pdf`, { credentials: "include", cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         return response.blob();
