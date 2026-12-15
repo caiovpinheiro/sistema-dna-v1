@@ -24,6 +24,7 @@ O script `scripts/conferir-agentes.mjs` lê esta tabela. Mantenha o formato: uma
 | McpAutorizarPage.tsx | [mcp-autorizar](mcp-autorizar/agente.md) |
 | AssistentePage.tsx | [assistente](assistente/agente.md) |
 | MetricasPage.tsx | [metricas](metricas/agente.md) |
+| RelatorioMensalPage.tsx | [metricas](metricas/agente.md) |
 | EmailsPage.tsx | [emails](emails/agente.md) |
 | CandidatosPage.tsx | [candidatos](candidatos/agente.md) |
 | CandidatoFormPage.tsx | [candidatos](candidatos/agente.md) |

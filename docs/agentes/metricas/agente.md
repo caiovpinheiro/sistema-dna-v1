@@ -1,6 +1,6 @@
 # Agente — Métricas
 
-> Última revisão: 2026-11-26 (Fase 3 do MCP: nota sobre o consumo pelo MCP)
+> Última revisão: 2026-12-15 (menu Métricas vira grupo com "Indicadores" e "Relatório mensal"; nova página `/metricas/relatorio` com o item 3 do Informe mensal); 2026-11-26 (Fase 3 do MCP: nota sobre o consumo pelo MCP)
 
 ## Para que serve
 
@@ -8,11 +8,14 @@ Mostra indicadores de gestão que só o administrador vê. Hoje tem a **permanê
 
 ## Rotas e abas
 
+O item "Métricas" do menu é um grupo (como o Disparador) com duas opções: **Indicadores** (`/metricas`, as abas Estágio/CLT/Geral abaixo, sem mudança) e **Relatório mensal** (`/metricas/relatorio`).
+
 | Rota | Componente | Arquivo | O que mostra |
 |---|---|---|---|
 | `/metricas` (aba Estágio, padrão) | `MetricasPage` → `MetricasEstagio` | `frontend/src/pages/MetricasPage.tsx` | Abas Estágio/CLT no topo; filtro de período (De/Até, na URL como `?de=AAAA-MM-DD&ate=AAAA-MM-DD`, com atalhos Tudo, Últimos 12 meses, ano atual e ano anterior) e, com período escolhido, o seletor "Considerar": "Só quem entrou no período" (padrão) ou "Todos ativos no período" (`&modo=ativos`), indicadores (média restrita, mediana, ativos, contratos analisados), bloco "Quanto um estagiário rende", gráfico "Receita por mês" (histórico + projeção de 12 meses), curva de quantos continuam contratados com o tempo, distribuição de quem já saiu por faixa, tabela por ano de início e nota dos descartes. |
 | `/metricas?tipo=geral` (aba Geral) | `MetricasGeral` | `frontend/src/components/metricas-geral.tsx` | Estágio + CLT: receita realizada (com a divisão), contratações, participação do estágio e do CLT na receita, estagiários ativos; "Projeções" somadas (próximos 12 meses, fechamento do ano, média por mês, cada uma com a divisão estágio/CLT); "Receita por mês" com estágio e CLT empilhados e as duas projeções, e a opção "Simular novas contratações de estágio" (novos por mês e crescimento ao mês, na URL como `simular=1&novos=&crescimento=`). Usa o mesmo filtro e o "Considerar" (que vale só para o estágio). |
 | `/metricas?tipo=clt` (aba CLT) | `MetricasClt` | `frontend/src/components/metricas-clt.tsx` | Mesmo filtro de período (sem o "Considerar": sempre pela data de início), indicadores (contratações, receita das contratações, receita média por contratação, taxa média sobre o salário), bloco "Projeções" (base e fator, próximos 12 meses, fechamento do ano, média por mês, últimos 3 meses com a tendência, e o mês atual contra o esperado, cada um com a conta escrita), gráfico "Receita por mês" (realizado + 12 meses projetados, variando mês a mês) e nota dos descartes. **Não mostra métricas de tempo** (permanência, curva, faixas, por ano), a pedido. |
+| `/metricas/relatorio` (Relatório mensal) | `RelatorioMensalPage` | `frontend/src/pages/RelatorioMensalPage.tsx` | O item "3. Métricas" do Informe mensal, para o mês escolhido (`?mes=AAAA-MM`; sem ele, o último mês fechado) comparado com os dois anteriores (M, M-1, M-2, com a variação %): **Financeiro** (receita faturada com pago/em aberto, gasto das saídas do C6, resultado, burn rate = média do gasto dos três meses, runway "aguardando" e o gasto por categoria ao clicar) e **Operacional** (vagas preenchidas com CLT/estágio, demissões, vagas abertas e fechadas no mês e o total de vagas em aberto hoje). Mês escolhido por setas (anterior/próximo) ou pela grade de meses do ano, sem passar do mês atual. Embaixo do financeiro, em cinza, o período dos dados do C6 (de/até e se vieram do extrato ou da API). Botão "Copiar texto para o Informe" copia o bloco no formato do Word, a partir de "Financeiro" (sem o título "3. Métricas"). |
 
 O erro de carregamento aparece com `Alerta` (de `components/pagina.tsx`), no mesmo formato das outras telas.
 
@@ -21,6 +24,7 @@ A aba fica na URL (`tipo=clt` ou `tipo=geral`; sem o parâmetro, Estágio). O pe
 ## Arquivos
 
 **Frontend**
+- `frontend/src/pages/RelatorioMensalPage.tsx`: página do Relatório mensal (`/metricas/relatorio`), com o texto para o Informe (`textoInforme`).
 - `frontend/src/pages/MetricasPage.tsx`: a página, as abas, o filtro de período e a aba Estágio (`MetricasEstagio`). Gráficos com `recharts`, no mesmo estilo escuro do Painel.
 - `frontend/src/components/metricas.tsx`: peças comuns às duas abas (`Indicador`, `Secao`, `CurvaPermanencia`, `FaixasSaida`, `TabelaPorAno`, `NotaDescartes`, formatadores, os tipos `ResumoPermanencia` e `PermanenciaEstagio` e o `useMetricasEstagio`). Toda dica (`Tooltip`) usa `itemStyle={textoTooltip}`: sem isso o texto sai na cor da série, e a barra clara da projeção fica ilegível.
 - `frontend/src/components/metricas-geral.tsx`: aba Geral (`MetricasGeral`). Não tem API própria: usa `useMetricasEstagio` e `useMetricasClt` (mesmo cache das outras abas) e soma no navegador.
@@ -29,6 +33,9 @@ A aba fica na URL (`tipo=clt` ou `tipo=geral`; sem o parâmetro, Estágio). O pe
 - `frontend/src/App.tsx`: rota `/metricas`.
 
 **Backend**
+- `backend/src/lib/metricas/relatorio.ts`: regras puras do Relatório mensal (`mesesAte`, `ultimoMesFechado`, `variacao`, `receitaDoMes`, `gastoDoMes`, `montarRelatorio`).
+- `backend/src/lib/metricas/gastos-c6.ts`: **provisório**: saídas da conta PJ do C6 por mês e categoria (dez/2025 a nov/2026), tiradas do extrato exportado em PDF. Só totais, sem nome de pessoa. Sai quando a API Saldo & Extrato do C6 for liberada.
+- `backend/src/services/relatorio-mensal.service.ts`: `RelatorioMensalService.relatorio` (os SELECTs do relatório).
 - `backend/src/lib/metricas/permanencia.ts`: regras puras: `dataLegado`, `observacoes`, `kaplanMeier`, `resumoPermanencia` (comum a estágio e CLT), `permanenciaEstagio`, `baseSimulacao`, `receita`, `receitaMensal`, `FAIXAS`, `DIAS_POR_MES` (30,44), `LIMITE_DIAS`.
 - `backend/src/lib/metricas/clt.ts`: `metricasClt`, `receitaClt`, `receitaMensalClt`, `ritmo`, `projecaoClt`, `SALARIO_MENSAL_MINIMO`.
 - `backend/src/services/metricas.service.ts`: `MetricasService.permanenciaEstagio` e `MetricasService.contratacoesClt`, que fazem o SELECT (`sqlContratos`) e chamam as regras. Preços em `MENSAL`, `RS` (estágio) e `TAXA_CLT`.
@@ -42,6 +49,7 @@ A aba fica na URL (`tipo=clt` ou `tipo=geral`; sem o parâmetro, Estágio). O pe
 |---|---|---|---|
 | GET | `/api/v1/metricas/permanencia-estagio?de=&ate=&modo=` | Calcula a permanência e a receita dos estagiários (só leitura). `de`/`ate` (AAAA-MM-DD, opcionais) definem o período; `modo` = `inicio` (padrão: só contratos que começaram no período) ou `ativos` (todos que estiveram contratados em algum dia do período). Devolve `calculadoEm`, `periodo`, `lidos`, `foraDoPeriodo`, `validos`, `receita`, `receitaMensal` (cada mês com `rs`, a parte de R&S), `simulacao`, `descartados`, `descartes`, `geral` (Kaplan-Meier com `curva`), `encerrados` (média, mediana, faixas) e `porAno`. Só administrador (403 `ACESSO_NEGADO` para os demais). | routes/index.ts → `MetricasService.permanenciaEstagio` |
 | GET | `/api/v1/metricas/contratacoes-clt?de=&ate=` | Contratações CLT (só leitura). O período filtra sempre pela data de início. Devolve o mesmo resumo de permanência (`geral`, `encerrados`, `porAno`, descartes) mais `receita` (`total`, `porContratacao`, `contratacoesComValor`, `semValor`, `salarioMedio`, `percentualMedio`) e `receitaMensal` (`mes`, `receita`, `contratacoes`) e `projecao` (`ritmo12`, `ritmo3`, `tendencia`, `base` com as duas janelas e os fatores, `mesAtual`, `proximos12`, `ano`, `serie` com o mês-base de cada mês). Só administrador. | routes/index.ts → `MetricasService.contratacoesClt` |
+| GET | `/api/v1/metricas/relatorio-mensal?mes=AAAA-MM` | Relatório mensal (só leitura). Sem `mes`, o último mês fechado (fuso de São Paulo). Devolve `mes`, `meses` (M, M-1, M-2), `financeiro` (`receita[]` com `faturado`, `pago`, `aberto`, `cobrancas`, `fonte` legado/asaas; `gasto[]` com `total` e `categorias`; `resultado[]`; `burnRate`; `runway` sempre null por enquanto; `gastoPeriodo` {de, ate, origem extrato/api}, `gastoAte`) e `operacional` (`preenchidas[]` com `clt`/`estagio`/`outras`, `demissoes[]`, `vagasAbertas[]`, `vagasFechadas[]`, `vagasEmAberto`). Mês inválido: 400 `MES_INVALIDO`. Só administrador. | routes/index.ts → `RelatorioMensalService.relatorio` |
 
 ## Dados
 
@@ -107,6 +115,16 @@ A aba fica na URL (`tipo=clt` ou `tipo=geral`; sem o parâmetro, Estágio). O pe
   - Referência em 16/11/2026, sem filtro: receita realizada ≈ R$ 935 mil (R$ 728 mil estágio, R$ 208 mil CLT; 77,8% estágio), 1.517 contratações; próximos 12 meses ≈ R$ 219 mil (R$ 154 mil estágio + R$ 65 mil CLT); fechamento de 2026 ≈ R$ 413 mil; média ≈ R$ 36,4 mil por mês.
 - Referência: em 12/11/2026, sem filtro: receita média ≈ R$ 709 por estagiário (taxa mensal média ≈ R$ 138, R&S ≈ R$ 6,60), 1.313 contratos com preço e 56 sem. Também em 12/11/2026, 1.396 contratos lidos, 1.369 válidos, 27 descartados; média restrita ≈ 5,1 meses (5,3 antes do limite de 24 meses), mediana ≈ 3,3 meses, 227 ativos.
 
+### Relatório mensal
+
+- **Receita faturada** = cobrado referente ao mês. Se o mês tem cobrança no faturamento novo (`dna_work.cobranca_asaas`, referência tirada da descrição "Faturamento MM/AAAA", sem `situacao = 'cancelada'` e sem a cobrança "TESTE"), usa só ele; senão, o antigo (`dna_work.fatura` por `ano`/`mes`, sem `tipo_fatura = 'Matriz'`, que são subfaturas de filial já somadas na fatura-mãe, e sem `status_fatura = 2`, cancelada). Pago = `situacao = 'paga'` / `status_fatura = 1`.
+- **Gasto** = `gastos-c6.ts` (provisório). Meses fora do arquivo aparecem como "—"; o burn rate usa só os meses com gasto. **Runway** fica "aguardando" até termos o saldo da conta.
+- **Vagas preenchidas** = contratações com `data_contratacao` no mês, sem as desfeitas (`CONTRATACAO_STATUS_DESFEITO`); quem já foi demitido conta. Separadas por `vaga.tipo_vaga` (1 estágio, 2 CLT, outras).
+- **Vagas fechadas no mês** = vagas diferentes com contratação no mês. **Demissões** = `data_demicao` no mês (sem desfeitas). **Vagas abertas no mês** = `vaga.dataabertura` no mês (sem ela, `data_adicao`). **Vagas em aberto** = `vaga.status` em `CODIGOS_POR_STATUS.aberta` hoje (mesma regra da página Vagas; o Painel conta só o código 0).
+- Datas legadas são comparadas como texto (`AAAA/MM`), sem `to_date`: há datas impossíveis gravadas (ex.: mês 13).
+- Tudo é calculado na hora: contratações e demissões registradas com atraso mudam os meses passados. A "foto" no fechamento do mês ainda vai ser desenhada.
+- Referência em 15/12/2026, nov/2026: receita R$ 26.769 (pago R$ 26.270), gasto R$ 43.404, 43 vagas preenchidas (17 CLT, 26 estágio), 28 demissões, 84 vagas abertas, 38 fechadas, 67 em aberto.
+
 ## Cuidados ao mudar
 
 - O acesso é por `sessao.admin`, não pela lista de páginas de `lib/paginas.ts`. Não registre `/api/v1/metricas` em `REGRAS_API` nem crie um id de página, senão um usuário comum poderia ganhar acesso pela tela de Configurações.
@@ -117,12 +135,13 @@ A aba fica na URL (`tipo=clt` ou `tipo=geral`; sem o parâmetro, Estágio). O pe
 
 ## Como testar
 
-- `npx tsx --test test/metricas-permanencia.test.ts test/metricas-clt.test.ts` dentro de `backend`.
+- `npx tsx --test test/metricas-permanencia.test.ts test/metricas-clt.test.ts test/metricas-relatorio.test.ts` dentro de `backend`.
+- Relatório mensal (`/metricas/relatorio`): sem `mes` abre o último mês fechado; confira com a referência acima, troque o mês, abra "Ver o gasto por categoria" e use "Copiar texto para o Informe".
 - Aba Geral com `&simular=1`: confira 36 por mês no padrão, a faixa verde no gráfico e o valor simulado somado nos cards; mude os campos e veja tudo recalcular.
 - Aba Geral (`/metricas?tipo=geral`): sem filtro, confira que receita, próximos 12 meses e fechamento batem com a soma das abas Estágio e CLT; com 2025, as projeções somem e aparece o aviso.
 - Aba CLT (`/metricas?tipo=clt`): sem filtro, confira ≈ 148 contratações e ≈ R$ 1.451 por contratação, o bloco Projeções (≈ R$ 65 mil nos próximos 12 meses em 16/11/2026) e as 12 barras claras variando no fim do gráfico; escolha 2025 e veja as projeções iguais e o gráfico sem as barras projetadas.
 - Entre como administrador e abra `/metricas`: confira os indicadores, o bloco de receita, os atalhos de período (2025 deve dar 700 contratos e ≈ 4,5 meses, igual à linha 2025 da tabela), a curva (começa em 100% e cruza a linha de 50% perto de 3,3 meses), as faixas e a tabela por ano.
-- Com um usuário que não é administrador: o menu não mostra "Métricas", `/metricas` mostra "Somente o administrador vê as métricas." e a API responde 403.
+- Com um usuário que não é administrador: o menu não mostra o grupo "Métricas", `/metricas` e `/metricas/relatorio` mostram "Somente o administrador vê as métricas." e a API responde 403.
 
 ## Consumo pelo MCP
 

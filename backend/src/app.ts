@@ -23,6 +23,7 @@ import { CandidatoService } from "./services/candidato.service.js";
 import { ContratacaoService } from "./services/contratacao.service.js";
 import { DashboardService } from "./services/dashboard.service.js";
 import { MetricasService } from "./services/metricas.service.js";
+import { RelatorioMensalService } from "./services/relatorio-mensal.service.js";
 import { EmpresaService } from "./services/empresa.service.js";
 import { AsaasService } from "./services/asaas.service.js";
 import { LegadoService } from "./services/legado.service.js";
@@ -172,6 +173,7 @@ export async function buildApp(context: AppContext): Promise<FastifyInstance> {
     processos,
     dashboard: new DashboardService(context.db, contratacoes, context.config),
     metricas: new MetricasService(context.db),
+    relatorioMensal: new RelatorioMensalService(context.db, Number(context.config.CONTRATACAO_STATUS_DESFEITO)),
     termos,
     tce: new TceService(context.db, context.config, termos, servicoContratacoes),
     asaas: new AsaasService(context.db, context.config),

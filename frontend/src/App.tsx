@@ -9,6 +9,7 @@ import { CandidatoFormPage } from "@/pages/CandidatoFormPage";
 import { CandidatosPage } from "@/pages/CandidatosPage";
 import { ConfiguracoesPage } from "@/pages/ConfiguracoesPage";
 import { MetricasPage } from "@/pages/MetricasPage";
+import { RelatorioMensalPage } from "@/pages/RelatorioMensalPage";
 import { ContratacaoDetailPage } from "@/pages/ContratacaoDetailPage";
 import { ContratacoesPage } from "@/pages/ContratacoesPage";
 import { DashboardPage } from "@/pages/DashboardPage";
@@ -117,6 +118,7 @@ export function App() {
             <Route path="/configuracoes" element={<ConfiguracoesPage />} />
             <Route path="/assistente" element={<AssistentePage />} />
             <Route path="/metricas" element={<MetricasPage />} />
+            <Route path="/metricas/relatorio" element={<RelatorioMensalPage />} />
             <Route path="/instituicoes" element={<ConsultarInstituicoesPage />} />
             <Route path="/instituicoes/nova" element={<CadastrarInstituicaoPage />} />
             <Route path="/instituicoes/:id" element={<InstituicaoDetailPage />} />

@@ -28,6 +28,11 @@ const disparadorLinks: LinkItem[] = [
   { id: "disparador", to: DISPARADOR_URL, label: "Infojobs", externo: true },
 ];
 
+const metricasLinks: LinkItem[] = [
+  { id: "metricas", to: "/metricas", label: "Indicadores", end: true },
+  { id: "metricas", to: "/metricas/relatorio", label: "Relatório mensal" },
+];
+
 const afterVagas = [
   { id: "processos", to: "/processos", label: "Processos", icon: ListChecks },
 ];
@@ -155,6 +160,7 @@ function tituloDaRota(pathname: string) {
   const rotas: Array<[string, string]> = [
     ["/configuracoes", "Configurações"],
     ["/assistente", "DNA AI"],
+    ["/metricas/relatorio", "Relatório mensal"],
     ["/metricas", "Métricas"],
     ["/emails", "E-mails"],
     ["/disparador", "Disparador"],
@@ -265,11 +271,8 @@ export function Shell({ email, admin, paginas, recursos, notify }: { email: stri
           <FileWarning size={18} className="shrink-0" /> {label("Documentos Pendentes")}
         </NavLink>
       ) : null}
-      {admin ? (
-        <NavLink to="/metricas" onClick={() => setOpen(false)} title="Métricas" className={linkClass}>
-          <BarChart3 size={18} className="shrink-0" /> {label("Métricas")}
-        </NavLink>
-      ) : null}
+      {/* Métricas: "Indicadores" (a página de métricas) e "Relatório mensal". Só administrador. */}
+      {admin ? <SideGroup label="Métricas" icon={BarChart3} active={pathname.startsWith("/metricas")} expanded={expanded} links={metricasLinks} onNavigate={() => setOpen(false)} /> : null}
       {admin ? (
         <NavLink to="/configuracoes" onClick={() => setOpen(false)} title="Configurações" className={linkClass}>
           <Settings size={18} className="shrink-0" /> {label("Configurações")}

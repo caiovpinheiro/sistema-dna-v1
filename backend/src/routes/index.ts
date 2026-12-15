@@ -26,6 +26,7 @@ import type { CandidatoService } from "../services/candidato.service.js";
 import type { ContratacaoService } from "../services/contratacao.service.js";
 import type { DashboardService } from "../services/dashboard.service.js";
 import type { MetricasService } from "../services/metricas.service.js";
+import type { RelatorioMensalService } from "../services/relatorio-mensal.service.js";
 import type { EmpresaService } from "../services/empresa.service.js";
 import { camposFromBody, type TceService } from "../services/tce.service.js";
 import type { TermoService } from "../services/termo.service.js";
@@ -83,6 +84,7 @@ type Services = {
   processos: ProcessoService;
   dashboard: DashboardService;
   metricas: MetricasService;
+  relatorioMensal: RelatorioMensalService;
   termos: TermoService;
   tce: TceService;
   asaas: AsaasService;
@@ -202,6 +204,13 @@ export async function registerRoutes(app: FastifyInstance, config: AppConfig, se
       }),
     },
   }, async (request) => ok(await services.metricas.contratacoesClt(request.query)));
+  // Relatório mensal (item 3 do Informe). Só administrador; só leitura. Sem `mes`, o último mês fechado.
+  api.get("/api/v1/metricas/relatorio-mensal", {
+    schema: {
+      tags: ["metricas"],
+      querystring: z.object({ mes: z.string().regex(/^\d{4}-\d{2}$/).optional() }),
+    },
+  }, async (request) => ok(await services.relatorioMensal.relatorio(request.query)));
 
   api.get("/api/v1/modalidades", { schema: { tags: ["vagas"] } }, async () => {
     const rows = await many<{ id: number; descricao: string | null; descricaomenu: string | null; estudando: number | null }>(

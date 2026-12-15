@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { metricasClt } from "../lib/metricas/clt.js";
 import { permanenciaEstagio, type ContratoBruto } from "../lib/metricas/permanencia.js";
 
-function numero(expr: string) {
+export function numero(expr: string) {
   return `CASE WHEN replace(coalesce(${expr}, ''), ',', '.') ~ '^[0-9]+(\\.[0-9]+)?$' THEN replace(${expr}, ',', '.')::numeric ELSE 0 END`;
 }
 
